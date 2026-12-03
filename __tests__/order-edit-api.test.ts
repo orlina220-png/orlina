@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
@@ -11,8 +12,27 @@ import { POST as restockProductPost } from '../app/api/admin/products/[id]/resto
 // It MUST NEVER run against the live store database (DATABASE_URL).
 // It requires an isolated PostgreSQL test database configured via TEST_DATABASE_URL.
 const testDbUrl = process.env.TEST_DATABASE_URL;
-const isLiveDb = testDbUrl === process.env.DATABASE_URL;
-const isConfiguredIsolatedPostgres = Boolean(testDbUrl && !isLiveDb && testDbUrl.startsWith('postgres'));
+
+function databaseTarget(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname) return null;
+    const project = url.hostname.match(/^db\.([a-z\d]+)\.supabase\.co$/i)?.[1]
+      ?? (url.hostname.endsWith('.pooler.supabase.com') ? url.username.split('.').at(1) : undefined);
+    return project ? `supabase:${project}` : `${url.hostname}:${url.port || '5432'}${url.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+function canRunDatabaseTests(testUrl: string | undefined, ...liveUrls: Array<string | undefined>): boolean {
+  const target = databaseTarget(testUrl);
+  const live = liveUrls.map(databaseTarget);
+  return Boolean(target && live.some(Boolean) && !live.includes(target));
+}
+
+const isConfiguredIsolatedPostgres = canRunDatabaseTests(testDbUrl, process.env.DATABASE_URL, process.env.DIRECT_URL);
 
 const state = vi.hoisted(() => ({ db: null as PrismaClient | null, authorized: true }));
 vi.mock('@/lib/prisma', () => ({ get prisma() { return state.db!; } }));
@@ -68,25 +88,28 @@ async function restockProduct(id: string) {
 const stock = async (id: string) => (await state.db!.productColorVariant.findUniqueOrThrow({ where: { id } })).stock;
 
 describe('Order Edit API — Database Safety Guard', () => {
-  it('protects live store: blocks destructive test code against production DATABASE_URL', () => {
-    // Verifies that tests will never connect to the live Supabase store
-    expect(process.env.DATABASE_URL).toBeDefined();
-    if (testDbUrl) {
-      expect(testDbUrl).not.toEqual(process.env.DATABASE_URL);
-    }
+  it('blocks destructive tests for missing credentials and different connections to the same project', () => {
+    const live = 'postgresql://postgres.synthetic@region.pooler.supabase.com:6543/postgres';
+    const direct = 'postgresql://postgres@db.synthetic.supabase.co/postgres';
+    const isolated = 'postgresql://postgres@localhost:5432/test';
+    expect(canRunDatabaseTests(undefined, live)).toBe(false);
+    expect(canRunDatabaseTests(isolated, undefined)).toBe(false);
+    expect(canRunDatabaseTests(live, live)).toBe(false);
+    expect(canRunDatabaseTests(direct, live)).toBe(false);
+    expect(canRunDatabaseTests(isolated, live, direct)).toBe(true);
   });
 });
 
 // Runs only when an isolated PostgreSQL test database is explicitly provided
 describe.runIf(isConfiguredIsolatedPostgres)('Order Edit API with isolated PostgreSQL database', () => {
   beforeAll(async () => {
-    if (!testDbUrl || isLiveDb) throw new Error('Refusing to run destructive tests against production database!');
+    if (!testDbUrl || !isConfiguredIsolatedPostgres) throw new Error('Refusing to run destructive tests without a verified isolated database');
     execFileSync(
       process.execPath,
       [path.resolve('node_modules/prisma/build/index.js'), 'db', 'push', '--schema', path.resolve('prisma/schema.prisma'), '--skip-generate'],
-      { env: { ...process.env, DATABASE_URL: testDbUrl }, stdio: 'pipe' }
+      { env: { ...process.env, DATABASE_URL: testDbUrl, DIRECT_URL: testDbUrl }, stdio: 'pipe' }
     );
-    state.db = new PrismaClient({ datasourceUrl: testDbUrl });
+    state.db = new PrismaClient({ adapter: new PrismaPg({ connectionString: testDbUrl }) });
   }, 30000);
 
   afterAll(async () => {

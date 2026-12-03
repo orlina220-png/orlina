@@ -5,3 +5,5 @@
 The work includes OpenNext/Wrangler packaging, conditional Prisma generation, a PostgreSQL runtime adapter, read-only preview boundaries, packaging protections, order-tracking privacy, proof-upload bounds, atomic checkout claims, idempotency and revision-safe payment review. Separate runtime, security, and QA code-review passes supplied the baseline findings.
 
 Cloudflare release approval also depends on independently verifying current secrets, cache freshness, and full integration behavior. Local source and report findings do not attest to settings or traffic on the existing site. Current limits and the baseline are documented in the accompanying reports.
+
+GitHub is connected to the preview Worker. A successful Git-triggered build requires publishing the OpenNext build commands and supplying `DATABASE_URL` as a build secret. Runtime Worker secrets remain independent of that setting.
