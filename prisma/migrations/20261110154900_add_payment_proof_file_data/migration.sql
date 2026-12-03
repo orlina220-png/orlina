@@ -1,0 +1,1 @@
+ALTER TABLE "PaymentProof" ADD COLUMN IF NOT EXISTS "fileData" BYTEA;

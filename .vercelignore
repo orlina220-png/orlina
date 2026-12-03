@@ -1,0 +1,42 @@
+# Files the Vercel CLI must never upload. Deployment source is kept by Vercel for every
+# deployment, so anything listed here would otherwise be stored with each one.
+# scripts/check-deploy-safety.mjs fails the Vercel build if any of these slip through.
+
+# Secrets: production reads every setting from Vercel (Project Settings > Environment
+# Variables), never from an uploaded file.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+service-account*.json
+.npmrc
+
+# Customers' payment screenshots from local development. Live uploads are stored in the
+# database (PaymentProof.fileData). Product images in public/uploads are public by design.
+/uploads/
+/temp_proofs/
+
+# Backups, dumps and local databases.
+*.bak
+*.orig
+*.backup
+*.dump
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+backup/
+backups/
+brand_backup/
+
+# Local tooling, scratch work and reports (not application source).
+outputs/
+scratch/
+.claude/
+.vscode/
+*.log
+eslint-report.json
+eslint-summary.json

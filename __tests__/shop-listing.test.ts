@@ -1,0 +1,85 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  productFindMany: vi.fn(),
+  categoryFindMany: vi.fn(),
+}));
+
+vi.mock('next/cache', () => ({
+  unstable_cache: <T extends (...args: never[]) => unknown>(fn: T) => fn,
+  revalidatePath: vi.fn(),
+  revalidateTag: vi.fn(),
+}));
+vi.mock('@/lib/prisma', () => ({
+  prisma: {
+    product: { findMany: mocks.productFindMany },
+    category: { findMany: mocks.categoryFindMany },
+  },
+}));
+
+import { getShopListing } from '../lib/shop-listing';
+
+function product(index: number, overrides: Record<string, unknown> = {}) {
+  return {
+    id: `p${index}`,
+    slug: `bag-${index}`,
+    nameEn: `Bag ${index}`,
+    nameAr: `حقيبة ${index}`,
+    basePrice: 500,
+    discountPrice: null,
+    offerQuantity: null,
+    offerPrice: null,
+    isNewArrival: false,
+    isBestSeller: false,
+    // Database order is newest first.
+    createdAt: new Date(Date.UTC(2026, 0, 100 - index)),
+    colorVariants: [{ id: `v${index}`, colorNameEn: index % 2 ? 'Red' : 'Black', colorNameAr: '', colorHex: index % 2 ? '#ff0000' : '#000000', sku: `S${index}`, stock: 1, priceOverride: null, isAvailable: true, restockedAt: null }],
+    images: [],
+    ...overrides,
+  };
+}
+
+describe('getShopListing', () => {
+  beforeEach(() => {
+    mocks.productFindMany.mockReset();
+    mocks.categoryFindMany.mockReset().mockResolvedValue([]);
+  });
+
+  it('returns one page of products with the full total and colour list', async () => {
+    mocks.productFindMany.mockResolvedValue(Array.from({ length: 60 }, (_, index) => product(index)));
+    const first = await getShopListing({ offset: 0, limit: 24 });
+    expect(first.products.map((item) => item.id)).toEqual(Array.from({ length: 24 }, (_, index) => `p${index}`));
+    expect(first.total).toBe(60);
+    expect(first.availableColors.map((color) => color.hex)).toEqual(['#000000', '#ff0000']);
+
+    const last = await getShopListing({ offset: 48, limit: 24 });
+    expect(last.products.map((item) => item.id)).toEqual(Array.from({ length: 12 }, (_, index) => `p${index + 48}`));
+  });
+
+  it('filters by colour and sorts best sellers first before paging', async () => {
+    mocks.productFindMany.mockResolvedValue([
+      product(0),
+      product(1),
+      product(2, { isBestSeller: true }),
+      product(3, { isBestSeller: true }),
+    ]);
+    const red = await getShopListing({ color: '#ff0000', offset: 0, limit: 24 });
+    expect(red.products.map((item) => item.id)).toEqual(['p1', 'p3']);
+    expect(red.total).toBe(2);
+    // Colour swatches still cover every product in the category, not only the filtered ones.
+    expect(red.availableColors).toHaveLength(2);
+
+    const best = await getShopListing({ sort: 'best_selling', offset: 0, limit: 2 });
+    expect(best.products.map((item) => item.id)).toEqual(['p2', 'p3']);
+    expect(best.total).toBe(4);
+  });
+
+  it('keeps only real discounts on the sale filter', async () => {
+    mocks.productFindMany.mockResolvedValue([
+      product(0, { discountPrice: 400 }),
+      product(1, { discountPrice: 600 }),
+    ]);
+    const sale = await getShopListing({ filter: 'sale' });
+    expect(sale.products.map((item) => item.id)).toEqual(['p0']);
+  });
+});

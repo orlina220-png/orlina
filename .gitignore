@@ -1,0 +1,65 @@
+# Dependencies
+node_modules/
+/.pnp
+.pnp.js
+
+# Testing
+/coverage
+
+# Next.js
+/.next/
+/out/
+
+# Production
+/build
+
+# Misc
+.DS_Store
+*.pem
+
+# Local env files
+.env*
+.dev.vars*
+.npmrc
+*.key
+*.p12
+*.pfx
+credentials*.json
+service-account*.json
+*.bak
+*.orig
+*.backup
+*.dump
+*.sqlite*
+*.log
+/.open-next/
+/.wrangler/
+/uploads/
+/backup/
+/backups/
+/brand_backup/
+/outputs/
+/scratch/
+/.claude/
+/.vscode/
+/eslint-report.json
+/eslint-summary.json
+
+# Vercel
+.vercel
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+# SQLite local test databases
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Uploaded proofs private storage (local development)
+uploads/proofs/
+temp_proofs/
+
+.vercel
