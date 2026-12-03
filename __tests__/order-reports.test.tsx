@@ -8,7 +8,7 @@ import { OrderReports } from '../components/admin/OrderReports';
 let container: HTMLDivElement;
 let root: Root;
 let fetchMock: ReturnType<typeof vi.fn>;
-let createUrl: ReturnType<typeof vi.fn>;
+let createUrl: ReturnType<typeof vi.fn<typeof URL.createObjectURL>>;
 const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find(element => element.textContent?.includes(label))!;
 const click = (element: HTMLElement) => act(() => element.click());
 
@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
-  createUrl = vi.fn(() => 'blob:report-download');
+  createUrl = vi.fn<typeof URL.createObjectURL>(() => 'blob:report-download');
   vi.stubGlobal('URL', class extends URL { static createObjectURL = createUrl; static revokeObjectURL = vi.fn(); });
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   container = document.createElement('div');
