@@ -93,9 +93,9 @@ export async function POST(req: NextRequest) {
     });
   } catch (err: unknown) {
     console.error('Contact form submission error:', err);
-    const message = err instanceof Error ? err.message : 'Failed to submit inquiry. Please try again or reach out directly on WhatsApp.';
+    // Never echo internal error text (it can contain database details) to the visitor.
     return NextResponse.json(
-      { error: message },
+      { error: 'Failed to submit inquiry. Please try again or reach out directly on WhatsApp.' },
       { status: 500 }
     );
   }

@@ -6,6 +6,10 @@ const nextConfig = {
     outputFileTracingIncludes: {
       '/*': ['./node_modules/pg-cloudflare/dist/index.js'],
     },
+    // Never trace local secrets or customers' payment screenshots into the Worker build.
+    outputFileTracingExcludes: {
+      '/*': ['./.env*', './.dev.vars*', './uploads/**', './temp_proofs/**', './backup/**'],
+    },
   }),
   // Browsers keep prefetched/visited static pages (home, product pages) for the default 5 minutes.
   // A 30s override used to make every product card on screen fetch its page again every 30s, and
@@ -56,6 +60,14 @@ const nextConfig = {
             key: 'Cache-Control',
             value: 'public, max-age=86400, stale-while-revalidate=604800',
           },
+        ],
+      },
+      {
+        // Restriction responses are per visitor: never stored by a browser or shared cache.
+        source: '/:path(access-denied|api/access/check)',
+        headers: [
+          { key: 'Cache-Control', value: 'private, no-store' },
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
         ],
       },
       {

@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import Link from '@/components/ui/IntentLink';
-import { Lock, UserRound, ShieldAlert, ArrowRight, ArrowLeft } from 'lucide-react';
+import { Lock, UserRound, ShieldAlert, ArrowRight, ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { startNavigationProgress } from '@/lib/navigation-progress';
 
@@ -12,6 +12,7 @@ export default function AdminLoginPage() {
   const router = useRouter();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -101,13 +102,24 @@ export default function AdminLoginPage() {
               <input
                 id="admin-password"
                 autoComplete="current-password"
-                type="password"
+                autoCapitalize="none"
+                spellCheck={false}
+                type={passwordVisible ? 'text' : 'password'}
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••••••"
-                className="admin-login-input"
+                className="admin-login-input admin-login-password-input"
               />
+              <button
+                type="button"
+                aria-controls="admin-password"
+                aria-label={passwordVisible ? 'Hide password' : 'Show password'}
+                onClick={() => setPasswordVisible((visible) => !visible)}
+                className="admin-login-password-toggle"
+              >
+                {passwordVisible ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
+              </button>
             </div>
           </div>
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   detectMimeFromBytes,
   getProofFileForAdmin,
@@ -11,7 +11,10 @@ const mocks = vi.hoisted(() => ({
   createProof: vi.fn(),
   findProof: vi.fn(),
   countProof: vi.fn(),
+  context: vi.fn(),
 }));
+
+vi.mock('@opennextjs/cloudflare', () => ({ getCloudflareContext: mocks.context }));
 
 vi.mock('../lib/prisma', () => ({
   prisma: {
@@ -22,6 +25,11 @@ vi.mock('../lib/prisma', () => ({
     },
   },
 }));
+
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.unstubAllEnvs();
+});
 
 describe('Payment Proof File Security & Magic Byte Validation', () => {
   it('allows payment screenshots up to 25MB', () => {
@@ -70,7 +78,59 @@ describe('Payment Proof File Security & Magic Byte Validation', () => {
         mimeType: 'image/png',
         originalFileName: 'receipt.png',
       }),
+      select: { id: true },
     });
+  });
+
+  it('stores a large Cloudflare proof privately and writes only metadata to PostgreSQL', async () => {
+    vi.stubEnv('ORLINA_CLOUDFLARE', '1');
+    const screenshot = Buffer.alloc(1_200_000);
+    screenshot.set([0xff, 0xd8, 0xff, 0xe0]);
+    const put = vi.fn().mockResolvedValue({});
+    mocks.context.mockReturnValue({ env: { CATALOG_MEDIA: { put } } });
+    mocks.createProof.mockResolvedValue({ id: 'proof-1' });
+
+    const { uploadToken } = await storePaymentProofScreenshot(screenshot, 'receipt.jpg');
+    const key = `proofs/${uploadToken}.jpg`;
+    expect(put).toHaveBeenCalledWith(key, new Uint8Array(screenshot), {
+      httpMetadata: { contentType: 'image/jpeg', cacheControl: 'private, no-store' },
+    });
+    expect(mocks.createProof).toHaveBeenCalledWith({
+      data: expect.objectContaining({ filePath: key, fileSizeBytes: screenshot.byteLength }),
+      select: { id: true },
+    });
+    expect(mocks.createProof.mock.calls[0][0].data).not.toHaveProperty('fileData');
+  });
+
+  it('removes the private upload when its token cannot be saved', async () => {
+    vi.stubEnv('ORLINA_CLOUDFLARE', '1');
+    const put = vi.fn().mockResolvedValue({});
+    const deleteObject = vi.fn().mockResolvedValue(undefined);
+    mocks.context.mockReturnValue({ env: { CATALOG_MEDIA: { put, delete: deleteObject } } });
+    mocks.createProof.mockRejectedValue(new Error('Database temporarily unavailable'));
+
+    await expect(storePaymentProofScreenshot(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), 'receipt.jpg'))
+      .rejects.toThrow('Database temporarily unavailable');
+    expect(deleteObject).toHaveBeenCalledWith(put.mock.calls[0][0]);
+  });
+
+  it('verifies the private object before accepting a token and reads it through the admin viewer', async () => {
+    const key = `proofs/${'a'.repeat(48)}.jpg`;
+    const storedBytes = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0);
+    const head = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({});
+    const get = vi.fn().mockResolvedValue({ arrayBuffer: async () => storedBytes.buffer });
+    mocks.context.mockReturnValue({ env: { CATALOG_MEDIA: { head, get } } });
+    mocks.findProof.mockResolvedValue({
+      id: 'proof-1', filePath: key, fileData: null, mimeType: 'image/jpeg',
+      isUsed: false, expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    await expect(validateAndConsumeProofToken('valid-token')).rejects.toThrow('Please upload it again.');
+    await expect(validateAndConsumeProofToken('valid-token')).resolves.toEqual({ proofId: 'proof-1', filePath: key });
+    expect(head).toHaveBeenCalledWith(key);
+    expect(mocks.countProof).not.toHaveBeenCalled();
+    await expect(getProofFileForAdmin('proof-1')).resolves.toEqual({ buffer: Buffer.from(storedBytes), mimeType: 'image/jpeg' });
+    expect(get).toHaveBeenCalledWith(key);
   });
 
   it('validates database-backed proof tokens without accessing local storage', async () => {

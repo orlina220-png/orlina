@@ -4,7 +4,7 @@ import type { RefObject } from 'react';
 import { useSyncExternalStore } from 'react';
 import Link from '@/components/ui/IntentLink';
 import { usePathname } from 'next/navigation';
-import { Tags, LayoutDashboard, ShoppingBag, Package, FolderOpen, Truck, CreditCard, Sliders, RefreshCw, ExternalLink, X, ArrowUpRight, ShieldCheck, MessageSquare } from 'lucide-react';
+import { Tags, LayoutDashboard, ShoppingBag, Package, FolderOpen, Truck, CreditCard, Sliders, RefreshCw, ExternalLink, X, ArrowUpRight, ShieldCheck, MessageSquare, UserX } from 'lucide-react';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 
 const NAV_GROUPS = [
@@ -12,8 +12,11 @@ const NAV_GROUPS = [
     { label: 'Overview', href: '/admin', icon: LayoutDashboard },
     { label: 'Orders & invoices', href: '/admin/orders', icon: ShoppingBag },
     { label: 'Product collection', href: '/admin/products', icon: Package },
-    { label: 'Offers & promotions', href: '/admin/offers', icon: Tags },    { label: 'Categories', href: '/admin/categories', icon: FolderOpen },
+    { label: 'Offers & promotions', href: '/admin/offers', icon: Tags },
+    { label: 'Categories', href: '/admin/categories', icon: FolderOpen },
     { label: 'Customer messages', href: '/admin/contact', icon: MessageSquare },
+    { label: 'WhatsApp', href: '/admin/whatsapp', icon: MessageSquare },
+    { label: 'Customer blacklist', href: '/admin/blacklist', icon: UserX },
   ] },
   { label: 'Behind the details', items: [
     { label: 'Shipping', href: '/admin/shipping', icon: Truck },

@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
+import { getCloudflareDatabase } from '@/cloudflare/database-context.mjs';
 import { recordPrismaOperation } from './database-diagnostics';
 
 function createPrismaClient() {
@@ -38,8 +39,20 @@ export type DbTransaction = Parameters<Parameters<PrismaWithDiagnostics['$transa
 const globalForPrisma = globalThis as typeof globalThis & { prisma?: PrismaWithDiagnostics };
 const processForPrisma = process as NodeJS.Process & { __orlinaPrisma?: PrismaWithDiagnostics };
 
-export const prisma = processForPrisma.__orlinaPrisma ?? globalForPrisma.prisma ?? createPrismaClient();
+const sharedPrisma = processForPrisma.__orlinaPrisma ?? globalForPrisma.prisma ?? createPrismaClient();
 
 // Always attach to process and globalThis so warm serverless lambdas or separate bundles never instantiate multiple clients
-processForPrisma.__orlinaPrisma = prisma;
-globalForPrisma.prisma = prisma;
+processForPrisma.__orlinaPrisma = sharedPrisma;
+globalForPrisma.prisma = sharedPrisma;
+
+// A pg pool may hand a new connection to another waiting request in the same isolate.
+// Keep its wait queue inside the Pages request and let maxUses close each released socket.
+export const prisma = process.env.ORLINA_PAGES_PRODUCTION === '1'
+  ? new Proxy(sharedPrisma, {
+    get(target, property) {
+      const client = getCloudflareDatabase(createPrismaClient) ?? target;
+      const value = Reflect.get(client, property);
+      return typeof value === 'function' ? value.bind(client) : value;
+    },
+  })
+  : sharedPrisma;

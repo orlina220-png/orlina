@@ -3,6 +3,9 @@ import { requireAdminSession } from '@/lib/auth';
 import fs from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
+import { validateMedia } from '@/lib/media-processing';
+import { selectUploadProvider, uploadToR2 } from '@/lib/media-storage';
+import { getCatalogMediaBindings } from '@/lib/media-cloudflare';
 
 export async function POST(req: NextRequest) {
   try {
@@ -17,50 +20,48 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'No media files provided' }, { status: 400 });
     }
 
+    const bindings = getCatalogMediaBindings();
+    const provider = selectUploadProvider(process.env, bindings);
+    if (provider === 'unavailable') {
+      return NextResponse.json({ error: 'Media uploads are not configured on this deployment.' }, { status: 503 });
+    }
+    const useR2 = provider === 'r2';
+    const useCloudinary = provider === 'cloudinary';
     const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
     const apiKey = process.env.CLOUDINARY_API_KEY;
     const apiSecret = process.env.CLOUDINARY_API_SECRET;
-    const useCloudinary = Boolean(cloudName && apiKey && apiSecret);
 
     const uploadedUrls: string[] = [];
     const failures: Array<{ name: string; message: string }> = [];
 
     const localUploadsDir = path.resolve(process.cwd(), 'public', 'uploads', 'products');
-    if (!useCloudinary) {
+    if (provider === 'local') {
       await fs.mkdir(localUploadsDir, { recursive: true });
     }
 
     for (const file of filesToUpload) {
       try {
-      const supportedTypes: Record<string, { extension: string; resourceType: 'image' | 'video' }> = {
-        'image/jpeg': { extension: '.jpg', resourceType: 'image' },
-        'image/png': { extension: '.png', resourceType: 'image' },
-        'image/webp': { extension: '.webp', resourceType: 'image' },
-        'image/gif': { extension: '.gif', resourceType: 'image' },
-        'image/avif': { extension: '.avif', resourceType: 'image' },
-        'video/mp4': { extension: '.mp4', resourceType: 'video' },
-        'video/webm': { extension: '.webm', resourceType: 'video' },
-        'video/quicktime': { extension: '.mov', resourceType: 'video' },
-      };
-      const mediaType = supportedTypes[file.type];
-      if (!mediaType) throw new Error(`Unsupported file type for ${file.name}. Use a supported image or MP4, WebM, or MOV video.`);
-      if (file.size === 0 || file.size > 100 * 1024 * 1024) throw new Error(`${file.name} must be smaller than 100 MB.`);
       const arrayBuffer = await file.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
+      // The real file signature must match an allowed type; the declared type alone is not trusted.
+      const mediaType = validateMedia(buffer, file.type);
 
-      if (useCloudinary) {
+      if (useR2) {
+        const { url } = await uploadToR2(buffer, mediaType.type, process.env, bindings);
+        uploadedUrls.push(url);
+      } else if (useCloudinary) {
         const timestamp = Math.round(new Date().getTime() / 1000);
         const signaturePayload = `folder=orlina/catalog&timestamp=${timestamp}${apiSecret}`;
         const signature = crypto.createHash('sha1').update(signaturePayload).digest('hex');
 
         const cloudinaryFormData = new FormData();
-        cloudinaryFormData.append('file', new Blob([buffer], { type: file.type }), file.name);
+        cloudinaryFormData.append('file', new Blob([buffer], { type: mediaType.type }), file.name);
         cloudinaryFormData.append('api_key', apiKey!);
         cloudinaryFormData.append('timestamp', String(timestamp));
         cloudinaryFormData.append('signature', signature);
         cloudinaryFormData.append('folder', 'orlina/catalog');
 
-        const response = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/${mediaType.resourceType}/upload`, {
+        const response = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/${mediaType.kind}/upload`, {
           method: 'POST',
           body: cloudinaryFormData,
         });
@@ -73,7 +74,7 @@ export async function POST(req: NextRequest) {
         const uploadResult = await response.json();
         uploadedUrls.push(uploadResult.secure_url);
       } else {
-        const ext = mediaType.extension;
+        const ext = `.${mediaType.extension}`;
         const filename = `orlina-prod-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
         const filePath = path.join(localUploadsDir, filename);
 
@@ -95,7 +96,10 @@ export async function POST(req: NextRequest) {
       failures,
     });
   } catch (err: unknown) {
-    console.error('Media upload error:', err);
-    return NextResponse.json({ error: err instanceof Error ? err.message : 'Upload failed' }, { status: 500 });
+    if (err instanceof Error && err.message.startsWith('UNAUTHORIZED')) {
+      return NextResponse.json({ error: 'Administrator session required.' }, { status: 401 });
+    }
+    console.error('Media upload error:', err instanceof Error ? err.name : 'UnknownError');
+    return NextResponse.json({ error: 'Upload failed' }, { status: 500 });
   }
 }

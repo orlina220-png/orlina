@@ -4,6 +4,8 @@
  * order editing, stock restoration, and financial exports.
  */
 
+import ExcelJS from 'exceljs';
+
 try { process.loadEnvFile('.env'); } catch { /* Environment may already be supplied. */ }
 
 async function runFullE2ETest() {
@@ -134,8 +136,11 @@ async function runFullE2ETest() {
       governorateCode: 'alexandria',
       city: 'Stanley',
       streetAddress: '44 Corniche Road, Stanley',
+      buildingDetails: 'Building 44, Floor 2, Apt 5',
       paymentMethod: 'INSTAPAY',
       proofUploadToken: proofData.uploadToken,
+      transferFromName: 'Synthetic Sender',
+      transferFromAccount: 'sender@example.test',
       items: [
         {
           colorVariantId: cognacVariant.id,
@@ -154,7 +159,7 @@ async function runFullE2ETest() {
     assert(instaRes.status === 200 && instaData.orderNumber, 'InstaPay order placed with screenshot', `Order #${instaData.orderNumber}`);
     assert(instaData.orderStatus === 'PENDING' && instaData.paymentStatus === 'PENDING', 'InstaPay order and payment start as pending');
     assert(instaData.paymentProofId, 'Transfer screenshot is attached to the pending order');
-    assert(instaData.requiredDeposit > 0, `InstaPay upfront deposit required is shipping fee (${instaData.requiredDeposit} EGP)`);
+    assert(instaData.requiredDeposit > 0 && instaData.requiredDeposit === instaData.finalTotal, 'InstaPay requires the full order total upfront');
     assert(instaData.remainingDue === instaData.finalTotal, 'No unrecorded deposit is deducted from the order balance');
 
     // Step 5: Printable Bilingual Invoice
@@ -195,14 +200,16 @@ async function runFullE2ETest() {
     const notifsData = await notifsRes.json();
     assert(notifsRes.status === 200 && notifsData.notifications.length >= 2, 'Admin notifications created for both new orders', `Count: ${notifsData.notifications.length}`);
 
-    // Step 9: Multi-Sheet Financial Excel Export
-    console.log('\n--- Phase 9: Authoritative Excel .xlsx Export ---');
+    // Step 9: Financial Excel export
+    console.log('\n--- Phase 9: Excel Order Export ---');
     const excelRes = await fetch(`${baseUrl}/api/orders/export`, {
       headers: { Cookie: cookie },
     });
     assert(excelRes.status === 200, 'Financial Excel export endpoint returns HTTP 200');
-    const excelBuffer = await excelRes.arrayBuffer();
-    assert(excelBuffer.byteLength > 5000, 'Excel workbook contains multiple sheets and rich financial data', `Size: ${excelBuffer.byteLength} bytes`);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(Buffer.from(await excelRes.arrayBuffer()));
+    const orderNumbers = new Set(workbook.getWorksheet('Orders').getColumn(4).values);
+    assert(orderNumbers.has(codData.orderNumber) && orderNumbers.has(instaData.orderNumber), 'Excel workbook includes both newly placed orders');
 
     // Step 10: 20 Active Products Limit Enforcement
     console.log('\n--- Phase 10: Server Enforcement of Max 20 Active Products ---');

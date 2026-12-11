@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 import type { Metadata, Viewport } from 'next';
+import { connection } from 'next/server';
 import { NavigationProgress } from '@/components/layout/NavigationProgress';
 import { Manrope, Cormorant_Garamond, IBM_Plex_Sans_Arabic } from 'next/font/google';
 import './globals.css';
@@ -141,6 +142,8 @@ async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Until durable invalidation is enabled, the Pages backend reads mutable store data live.
+  if (process.env.ORLINA_PAGES_PRODUCTION === '1') await connection();
   const policyPromise = getReturnsPolicy();
   const shippingPolicyPromise = getShippingPolicy();
   const categoriesPromise = getStoreCategories();
@@ -149,11 +152,12 @@ async function RootLayout({
     shippingPolicyPromise,
     categoriesPromise,
   ]);
+  const trackingEnabled = process.env.ORLINA_PAGES_PRODUCTION !== '1' || process.env.ORLINA_READ_ONLY !== '1';
   return (
     <html lang="en" dir="ltr" className={`${outfit.variable} ${playfair.variable} ${cairo.variable}`}>
       <body className="antialiased min-h-screen">
         {/* Official no-JavaScript fallback; only when consent is not required (it cannot ask first). */}
-        {!META_CONSENT_REQUIRED && isValidPixelId(META_PIXEL_ID) && (
+        {trackingEnabled && !META_CONSENT_REQUIRED && isValidPixelId(META_PIXEL_ID) && (
           <noscript>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img height="1" width="1" style={{ display: 'none' }} alt="" src={`https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=PageView&noscript=1`} />
@@ -164,7 +168,11 @@ async function RootLayout({
           <Suspense fallback={null}>
             <NavigationProgress />
           </Suspense>
-          <MetaPixelProvider pixelId={META_PIXEL_ID} consentRequired={META_CONSENT_REQUIRED} relayEnabled={isMetaCapiConfigured()} />
+          <MetaPixelProvider
+            pixelId={trackingEnabled ? META_PIXEL_ID : ''}
+            consentRequired={META_CONSENT_REQUIRED}
+            relayEnabled={trackingEnabled && isMetaCapiConfigured()}
+          />
           <ReturnsPolicyProvider policy={policy}>
           <ShippingPolicyProvider policy={shippingPolicy}>
           <CartProvider>

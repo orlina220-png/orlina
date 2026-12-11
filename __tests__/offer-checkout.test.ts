@@ -5,8 +5,8 @@ vi.mock('next/server', async importOriginal => {
   const actual = await importOriginal<typeof import('next/server')>();
   return { ...actual, after: mocks.after };
 });
-vi.mock('@/lib/prisma', () => ({ prisma: { $transaction: mocks.transaction, shippingGovernorate: { findUnique: vi.fn(async () => ({ code: 'cairo', nameEn: 'Cairo', nameAr: '', shippingFee: 65, isActive: true })) }, order: { findUnique: mocks.existing } } }));
-vi.mock('@/lib/inventory', () => ({ decrementStockForOrder: mocks.stock }));
+vi.mock('@/lib/prisma', () => ({ prisma: { $transaction: mocks.transaction, customer: { findUnique: vi.fn(async () => null) }, customerRestriction: { findMany: vi.fn(async () => []) }, shippingGovernorate: { findUnique: vi.fn(async () => ({ code: 'cairo', nameEn: 'Cairo', nameAr: '', shippingFee: 65, isActive: true })) }, order: { findUnique: mocks.existing } } }));
+vi.mock('@/lib/inventory', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/inventory')>()), decrementStockForOrder: mocks.stock }));
 vi.mock('@/lib/proof', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/proof')>(), validateAndConsumeProofToken: mocks.proof }));
 vi.mock('@/lib/whatsapp-delivery', () => ({ dispatchWhatsAppOrderConfirmation: mocks.whatsappDispatch }));
 vi.mock('@/lib/admin-push', () => ({ sendAdminOrderPush: mocks.push }));
@@ -30,6 +30,8 @@ beforeEach(() => {
   mocks.offers.mockResolvedValue([{ key: 'promotion:v1:gift', value: JSON.stringify(promo), updatedAt: new Date() }]);
   mocks.variants.mockResolvedValue([{ id: 'red', productId: 'bag', isAvailable: true, stock: 10, priceOverride: null, colorNameEn: 'Red', colorNameAr: '', colorHex: '#f00', sku: 'RED', product: { basePrice: 500, discountPrice: null, offerQuantity: null, offerPrice: null, nameEn: 'Bag', nameAr: '', isPublished: true, isArchived: false, images: [] } }]);
   mocks.transaction.mockImplementation(callback => callback({
+    $executeRaw: async () => 0,
+    customerRestriction: { findMany: async () => [] },
     productColorVariant: { findMany: mocks.variants },
     siteSetting: { findMany: mocks.offers },
     customer: { findUnique: async () => null, create: async () => ({ id: 'customer-1' }) },
@@ -95,14 +97,22 @@ describe('offer checkout integration', () => {
       items: { create: [expect.objectContaining({ quantity: 3, subtotal: 1500, unitPrice: 500 })] },
     }) });
     expect(mocks.stock).toHaveBeenCalledWith([{ productId: 'bag', colorVariantId: 'red', quantity: 3 }], expect.anything());
-    expect(mocks.createWhatsAppConfirmation).toHaveBeenCalledWith({ data: { orderId: 'order-1' } });
-    expect(mocks.whatsappDispatch).toHaveBeenCalledWith('order-1');
+    expect(mocks.createWhatsAppConfirmation).not.toHaveBeenCalled();
+    expect(mocks.whatsappDispatch).not.toHaveBeenCalled();
   });
   it('rejects an outdated displayed price before creating an order or consuming stock', async () => {
     const response = await POST(request({ expectedSubtotal: 1 }));
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ code: 'PRICE_CHANGED' });
     expect(mocks.stock).not.toHaveBeenCalled();
+    expect(mocks.createOrder).not.toHaveBeenCalled();
+  });
+  it('answers 409 OUT_OF_STOCK when another checkout took the last unit first', async () => {
+    const { InventoryUnavailableError } = await import('@/lib/inventory');
+    mocks.stock.mockRejectedValueOnce(new InventoryUnavailableError('Insufficient inventory. Available stock has changed.'));
+    const response = await POST(request());
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'OUT_OF_STOCK' });
     expect(mocks.createOrder).not.toHaveBeenCalled();
   });
   it('never trusts a submitted discount, including clients without expectedSubtotal', async () => {

@@ -33,7 +33,8 @@ service-account*.json
 *.sqlite*
 *.log
 /.open-next/
-/.wrangler/
+/.pages-dist/
+.wrangler/
 /uploads/
 /backup/
 /backups/
@@ -63,3 +64,6 @@ uploads/proofs/
 temp_proofs/
 
 .vercel
+
+# Media migration state, mappings and DB backups (contain production URLs; never commit)
+migration-state/

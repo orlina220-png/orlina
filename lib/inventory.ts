@@ -1,7 +1,16 @@
 import { prisma } from './prisma';
 import type { DbTransaction } from './prisma';
+import { restockedStockDeltas } from './order-editor';
 
 export type DbClient = DbTransaction;
+
+/** A requested colour is sold out or unavailable; the customer should review the cart (HTTP 409). */
+export class InventoryUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InventoryUnavailableError';
+  }
+}
 
 export interface OrderItemStockRequest {
   productId: string;
@@ -49,12 +58,12 @@ export async function decrementStockForOrder(
     }
 
     if (!variant.isAvailable || !variant.product.isPublished || variant.product.isArchived) {
-      throw new Error(`The product "${variant.product.nameEn}" in color "${variant.colorNameEn}" is currently unavailable.`);
+      throw new InventoryUnavailableError(`The product "${variant.product.nameEn}" in color "${variant.colorNameEn}" is currently unavailable.`);
     }
 
     const totalRequired = quantityMap.get(item.colorVariantId) ?? item.quantity;
     if (variant.stock < totalRequired) {
-      throw new Error(
+      throw new InventoryUnavailableError(
         `Insufficient inventory for "${variant.product.nameEn}" (${variant.colorNameEn}). Available: ${variant.stock}, requested: ${totalRequired}.`
       );
     }
@@ -76,22 +85,19 @@ export async function decrementStockForOrder(
 
     if (result.count === 0) {
       const variant = variantMap.get(variantId);
-      throw new Error(
+      throw new InventoryUnavailableError(
         `Insufficient inventory for "${variant?.product.nameEn ?? 'Product'}" (${variant?.colorNameEn ?? 'Color'}). Available stock has changed.`
       );
     }
   }
 }
 
-/**
- * Idempotently restores inventory when an order is cancelled or rejected.
- * Protects against double-restoration by checking whether the order has already been marked cancelled.
- */
 export async function restoreStockForOrder(
   orderId: string,
   reason: string,
-  tx: DbClient = prisma
-): Promise<boolean> {
+  tx?: DbClient,
+): Promise<string[] | false> {
+  if (!tx) return prisma.$transaction(transaction => restoreStockForOrder(orderId, reason, transaction));
   const order = await tx.order.findUnique({
     where: { id: orderId },
     include: { items: true },
@@ -101,38 +107,30 @@ export async function restoreStockForOrder(
     throw new Error(`Order ${orderId} not found.`);
   }
 
-  // Idempotency check: if order was already cancelled, do NOT restore stock again
-  if (order.orderStatus === 'CANCELLED' && order.cancelledAt) {
-    return false; // Already restored
-  }
+  if (!['PENDING', 'CONFIRMED'].includes(order.orderStatus)) return false;
+  const now = new Date(Math.max(Date.now(), order.updatedAt.getTime() + 1));
+  const claim = await tx.order.updateMany({
+    where: { id: orderId, updatedAt: order.updatedAt, orderStatus: order.orderStatus },
+    data: {
+      orderStatus: 'CANCELLED',
+      cancelledAt: now,
+      cancellationReason: reason,
+      updatedAt: now,
+    },
+  });
+  if (claim.count !== 1) return false;
 
-  // Aggregate increments per unique variant ID
-  const incrementMap = new Map<string, number>();
-  for (const item of order.items) {
-    incrementMap.set(item.colorVariantId, (incrementMap.get(item.colorVariantId) || 0) + item.quantity);
+  const held = order.items.filter(item => item.stockReserved);
+  const deltas = restockedStockDeltas([], held).sort(([a], [b]) => a.localeCompare(b));
+  for (const [variantId, delta] of deltas) {
+    await tx.productColorVariant.update({ where: { id: variantId }, data: { stock: { increment: -delta }, restockedAt: now } });
   }
-
-  // Restore inventory for each unique variant
-  for (const [variantId, quantity] of incrementMap.entries()) {
-    await tx.productColorVariant.update({
-      where: { id: variantId },
-      data: {
-        stock: {
-          increment: quantity,
-        },
-      },
+  if (held.length) {
+    await tx.orderItem.updateMany({
+      where: { orderId, id: { in: held.map(item => item.id) } },
+      data: { stockReserved: false, stockRestocked: true },
     });
   }
 
-  // Mark order as cancelled with timestamp and reason
-  await tx.order.update({
-    where: { id: orderId },
-    data: {
-      orderStatus: 'CANCELLED',
-      cancelledAt: new Date(),
-      cancellationReason: reason,
-    },
-  });
-
-  return true;
+  return deltas.map(([variantId]) => variantId);
 }

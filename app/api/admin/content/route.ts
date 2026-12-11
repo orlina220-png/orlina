@@ -5,6 +5,12 @@ import { prisma } from '@/lib/prisma';
 import { RETURNS_POLICY_KEY } from '@/lib/returns-policy';
 
 export async function GET() {
+  // Admin content (all site settings and slides) is for signed-in administrators only.
+  try {
+    await requireAdminSession();
+  } catch {
+    return NextResponse.json({ error: 'UNAUTHORIZED: Admin session required' }, { status: 401, headers: { 'Cache-Control': 'private, no-store' } });
+  }
   try {
     const slides = await prisma.heroSlide.findMany({
       orderBy: { displayOrder: 'asc' },
@@ -15,7 +21,7 @@ export async function GET() {
       return acc;
     }, {} as Record<string, string>);
 
-    return NextResponse.json({ slides, settings: settingsMap });
+    return NextResponse.json({ slides, settings: settingsMap }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (err: unknown) {
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Failed to fetch content' }, { status: 500 });
   }

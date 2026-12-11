@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
@@ -31,6 +31,7 @@ import {
 } from '@/lib/auth';
 
 describe('admin authentication and sessions', () => {
+  afterEach(() => vi.unstubAllEnvs());
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.AUTH_SECRET = 'test-secret-with-at-least-thirty-two-characters';
@@ -46,6 +47,25 @@ describe('admin authentication and sessions', () => {
     mocks.createAuditLog.mockResolvedValue({});
     mocks.cookieGet.mockReturnValue(undefined);
     mocks.cookies.mockResolvedValue({ get: mocks.cookieGet });
+  });
+
+  it('invalidates a Pages session after the administrator revision changes', async () => {
+    vi.stubEnv('ORLINA_PAGES_PRODUCTION', '1');
+    const session = { userId: 'admin-1', email: 'admin@example.test', name: 'Admin', role: 'ADMIN' };
+    mocks.findUnique.mockResolvedValue({ role: 'ADMIN', updatedAt: new Date('2026-12-03T00:00:00Z') });
+    const token = await createSessionToken(session);
+    await expect(verifySessionToken(token)).resolves.toEqual(session);
+    mocks.findUnique.mockResolvedValue({ role: 'ADMIN', updatedAt: new Date('2026-12-04T00:00:00Z') });
+    await expect(verifySessionToken(token)).resolves.toBeNull();
+  });
+
+  it('does not accept a Pages session on the Vercel deployment', async () => {
+    vi.stubEnv('ORLINA_PAGES_PRODUCTION', '1');
+    const session = { userId: 'admin-1', email: 'admin@example.test', name: 'Admin', role: 'ADMIN' };
+    mocks.findUnique.mockResolvedValue({ role: 'ADMIN', updatedAt: new Date('2026-12-03T00:00:00Z') });
+    const token = await createSessionToken(session);
+    vi.stubEnv('ORLINA_PAGES_PRODUCTION', '');
+    await expect(verifySessionToken(token)).resolves.toBeNull();
   });
 
   it('authenticates the exact configured identifier and preserves password whitespace', async () => {

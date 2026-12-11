@@ -141,6 +141,7 @@ model Customer {
   notes          String?
   addresses      CustomerAddress[]
   orders         Order[]
+  restrictions   CustomerRestriction[]
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
 
@@ -190,6 +191,11 @@ model Order {
   trackingToken      String       @unique
   internalNotes      String?
   idempotencyKey     String?      @unique
+  /// Keyed hash of the first-party checkout device cookie (never the raw value). Lets an admin
+  /// restrict the browser that placed this order without storing a fingerprint.
+  clientDeviceHash   String?      @db.Char(64)
+  /// Keyed hash of the platform-provided checkout IP; the raw IP is never stored.
+  clientIpHash       String?      @db.Char(64)
   cancelledAt        DateTime?
   cancellationReason String?
   items              OrderItem[]
@@ -250,7 +256,60 @@ model WhatsAppOrderConfirmation {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
+  responseStatus      String   @default("NOT_REQUESTED")
+  responseSource      String?
+  customerResponse    String?
+  consentAt           DateTime?
+  consentVersion      String?
+  consentPhone        String?
+  consentRevokedAt    DateTime?
+  language            String?
+  confirmedAt         DateTime?
+  cancelledAt         DateTime?
+  expiresAt           DateTime?
+  nextReminderAt      DateTime?
+  reminderCount       Int      @default(0)
+  revision            Int      @default(0)
+  messages            WhatsAppMessage[]
+
+  @@index([responseStatus, expiresAt])
+  @@index([responseStatus, nextReminderAt])
+  @@index([consentPhone])
   @@index([status, createdAt])
+}
+
+model WhatsAppMessage {
+  id              String   @id @default(cuid())
+  orderId         String
+  confirmation    WhatsAppOrderConfirmation @relation(fields: [orderId], references: [orderId], onDelete: Cascade)
+  kind            String
+  dedupKey        String   @unique
+  status          String   @default("QUEUED")
+  messageId       String?  @unique
+  recipientUserHash String? @db.Char(64)
+  templateName    String?
+  language        String
+  category        String
+  pricingType     String?
+  errorCode       String?
+  lastError       String?
+  revision        Int
+  attempts        Int      @default(0)
+  availableAt     DateTime @default(now())
+  lastAttemptAt   DateTime?
+  sentAt          DateTime?
+  deliveredAt     DateTime?
+  readAt          DateTime?
+  failedAt        DateTime?
+  replyBy         DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([status, availableAt])
+  @@index([status, lastAttemptAt])
+  @@index([recipientUserHash])
+  @@index([orderId, createdAt])
+  @@index([createdAt])
 }
 
 model WhatsAppWebhookEvent {
@@ -261,6 +320,10 @@ model WhatsAppWebhookEvent {
   status      String?
   createdAt   DateTime @default(now())
 
+  occurredAt  DateTime?
+  purgeAfter  DateTime?
+
+  @@index([purgeAfter])
   @@index([messageId])
 }
 
@@ -405,4 +468,69 @@ model ContactMessage {
   createdAt DateTime @default(now())
 
   @@index([isRead])
+}
+
+/// One customer restriction (blacklist entry). Scope and duration are separate: scope says what is
+/// blocked (ORDER = checkout, SITE = the whole storefront), expiresAt says until when (null = permanent).
+/// Status is ACTIVE or LIFTED; an ACTIVE row whose expiresAt has passed is treated as expired by every
+/// check, so expiry never depends on a background job.
+model CustomerRestriction {
+  id              String                          @id @default(cuid())
+  scope           String
+  status          String                          @default("ACTIVE")
+  reasonCode      String
+  reasonDetail    String?                         @db.VarChar(300)
+  internalNotes   String?                         @db.VarChar(2000)
+  customerId      String?
+  customer        Customer?                       @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  subjectName     String?                         @db.VarChar(120)
+  expiresAt       DateTime?
+  createdByEmail  String
+  updatedByEmail  String?
+  liftedAt        DateTime?
+  liftedByEmail   String?
+  liftReason      String?                         @db.VarChar(300)
+  blockedAttempts Int                             @default(0)
+  lastAttemptAt   DateTime?
+  identifiers     CustomerRestrictionIdentifier[]
+  events          CustomerRestrictionEvent[]
+  createdAt       DateTime                        @default(now())
+  updatedAt       DateTime                        @updatedAt
+
+  @@index([status, expiresAt])
+  @@index([customerId])
+  @@index([createdAt])
+}
+
+/// A value a restriction matches on. valueHash is an HMAC of the normalized value, so the raw phone,
+/// email, IP or device id is never stored here; valueHint is a masked label for the admin screen.
+model CustomerRestrictionIdentifier {
+  id            String              @id @default(cuid())
+  restrictionId String
+  restriction   CustomerRestriction @relation(fields: [restrictionId], references: [id], onDelete: Cascade)
+  kind          String
+  valueHash     String              @db.Char(64)
+  valueHint     String              @db.VarChar(80)
+  createdAt     DateTime            @default(now())
+
+  @@unique([restrictionId, kind, valueHash])
+  @@index([valueHash])
+}
+
+/// Restriction history and blocked attempts. Repeated blocked attempts are folded into one row per
+/// restriction, type and hour (bucketKey), so a bot hammering checkout cannot grow the table.
+model CustomerRestrictionEvent {
+  id            String               @id @default(cuid())
+  restrictionId String?
+  restriction   CustomerRestriction? @relation(fields: [restrictionId], references: [id], onDelete: SetNull)
+  type          String
+  actorEmail    String?
+  detailsJson   String?
+  count         Int                  @default(1)
+  bucketKey     String?              @unique
+  createdAt     DateTime             @default(now())
+  lastSeenAt    DateTime             @default(now())
+
+  @@index([restrictionId, createdAt])
+  @@index([type, createdAt])
 }

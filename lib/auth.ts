@@ -4,6 +4,7 @@ import { prisma } from './prisma';
 import { verifyAdminPassword } from './admin-password';
 
 const SESSION_COOKIE_NAME = 'orlina_admin_session';
+const PAGES_ADMIN_AUDIENCE = 'orlina-pages-admin';
 
 function getSecretKey(): Uint8Array {
   const secret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
@@ -21,17 +22,25 @@ export interface AdminSessionPayload {
 }
 
 export async function createSessionToken(payload: AdminSessionPayload): Promise<string> {
-  return await new SignJWT({ ...payload })
+  const pagesProduction = process.env.ORLINA_PAGES_PRODUCTION === '1';
+  const admin = pagesProduction
+    ? await prisma.adminUser.findUnique({ where: { id: payload.userId }, select: { role: true, updatedAt: true } })
+    : null;
+  if (pagesProduction && admin?.role !== 'ADMIN') throw new Error('Administrator account required.');
+
+  const token = new SignJWT({ ...payload, ...(admin && { revision: admin.updatedAt.toISOString() }) })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
-    .setExpirationTime('7d')
-    .sign(getSecretKey());
+    .setExpirationTime(pagesProduction ? '8h' : '7d');
+  if (pagesProduction) token.setAudience(PAGES_ADMIN_AUDIENCE);
+  return token.sign(getSecretKey());
 }
 
 export async function verifySessionToken(token: string): Promise<AdminSessionPayload | null> {
   const secretKey = getSecretKey();
+  const pagesProduction = process.env.ORLINA_PAGES_PRODUCTION === '1';
   try {
-    const { payload } = await jwtVerify(token, secretKey);
+    const { payload } = await jwtVerify(token, secretKey, pagesProduction ? { audience: PAGES_ADMIN_AUDIENCE } : undefined);
     if (
       typeof payload.userId !== 'string' ||
       typeof payload.email !== 'string' ||
@@ -39,6 +48,12 @@ export async function verifySessionToken(token: string): Promise<AdminSessionPay
       payload.role !== 'ADMIN'
     ) {
       return null;
+    }
+    // Pages sessions are short-lived and revocable; the 7-day Vercel check must not accept them.
+    if (!pagesProduction && payload.aud !== undefined) return null;
+    if (pagesProduction) {
+      const admin = await prisma.adminUser.findUnique({ where: { id: payload.userId }, select: { role: true, updatedAt: true } });
+      if (admin?.role !== 'ADMIN' || admin.updatedAt.toISOString() !== payload.revision) return null;
     }
     return {
       userId: payload.userId,
@@ -65,7 +80,7 @@ export async function setAdminSessionCookie(payload: AdminSessionPayload): Promi
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
-    maxAge: 60 * 60 * 24 * 7, // 7 days
+    maxAge: 60 * 60 * (process.env.ORLINA_PAGES_PRODUCTION === '1' ? 8 : 24 * 7),
     path: '/',
   });
 }

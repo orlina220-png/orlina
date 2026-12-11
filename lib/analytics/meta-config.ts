@@ -11,11 +11,12 @@ export const META_CURRENCY = 'EGP' as const;
 export const META_PIXEL_ID = (process.env.NEXT_PUBLIC_META_PIXEL_ID || '').trim();
 
 /**
- * Consent policy. Opt-in by default: no Meta code loads and no server event is sent until the
- * visitor accepts advertising cookies. Set NEXT_PUBLIC_META_CONSENT_REQUIRED=false only after
- * the business has confirmed (with legal advice) that consent is not required for its audience.
+ * Consent policy. By the store owner's decision, advertising cookies are accepted automatically:
+ * no consent banner is shown and the Meta Pixel loads for every visitor, except one who has
+ * explicitly declined before (that choice is still honoured, and the privacy policy explains the
+ * tracking). Set NEXT_PUBLIC_META_CONSENT_REQUIRED=true to return to opt-in with the banner.
  */
-export const META_CONSENT_REQUIRED = process.env.NEXT_PUBLIC_META_CONSENT_REQUIRED !== 'false';
+export const META_CONSENT_REQUIRED = process.env.NEXT_PUBLIC_META_CONSENT_REQUIRED === 'true';
 
 /** First-party cookie that stores the visitor's advertising-cookie choice (read by browser and server). */
 export const CONSENT_COOKIE = 'orlina_ad_consent';
@@ -99,7 +100,7 @@ export const leadEventId = (contactMessageId: string) => `lead.${contactMessageI
  * is not customer behaviour. The Pixel sends the page URL with every event, so these paths send
  * no events at all (including PageView).
  */
-const UNTRACKED_PATH_PREFIXES = ['/admin', '/api', '/order-confirmation', '/track', '/receipt'];
+const UNTRACKED_PATH_PREFIXES = ['/admin', '/api', '/order-confirmation', '/track', '/receipt', '/access-denied'];
 
 export function isTrackablePath(pathname: string): boolean {
   return !UNTRACKED_PATH_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));

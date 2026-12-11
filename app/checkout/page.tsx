@@ -4,6 +4,7 @@ import { BrandLogo } from '@/components/ui/BrandLogo';
 import { LockKeyhole } from 'lucide-react';
 import type { Metadata } from 'next';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
+import { parseWhatsAppSettings, WHATSAPP_SETTINGS_KEY } from '@/lib/whatsapp-settings';
 
 export const metadata: Metadata = {
   title: 'Complete Your Order',
@@ -13,15 +14,21 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic';
 
 async function CheckoutPage() {
-  const governorates = await prisma.shippingGovernorate.findMany({
-    orderBy: { displayOrder: 'asc' },
-  });
-
-  const settingsRecords = await prisma.siteSetting.findMany({ where: { NOT: { key: { startsWith: 'promotion:' } } } });
-  const settings = settingsRecords.reduce((acc, s) => {
-    acc[s.key] = s.value;
-    return acc;
-  }, {} as Record<string, string>);
+  const [governorates, paymentSettings] = await Promise.all([
+    prisma.shippingGovernorate.findMany({
+      orderBy: { displayOrder: 'asc' },
+      select: {
+        id: true, code: true, nameEn: true, nameAr: true, shippingFee: true,
+        estimatedDaysEn: true, estimatedDaysAr: true, isActive: true, requiresShippingPrepayment: true,
+      },
+    }),
+    prisma.siteSetting.findMany({
+      where: { key: { in: ['instapay_account', 'instapay_name', 'instapay_payment_link', 'wallet_number', 'wallet_name', WHATSAPP_SETTINGS_KEY] } },
+      select: { key: true, value: true },
+    }),
+  ]);
+  const whatsAppEnabled = parseWhatsAppSettings(paymentSettings.find(setting => setting.key === WHATSAPP_SETTINGS_KEY)?.value).enabled;
+  const settings = Object.fromEntries(paymentSettings.filter(setting => setting.key !== WHATSAPP_SETTINGS_KEY).map(({ key, value }) => [key, value]));
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-10 md:py-16 lg:px-8">
@@ -44,7 +51,7 @@ async function CheckoutPage() {
         </div>
       </div>
 
-      <CheckoutForm governorates={governorates} settings={settings} />
+      <CheckoutForm governorates={governorates} settings={settings} whatsAppEnabled={whatsAppEnabled} />
     </div>
   );
 }

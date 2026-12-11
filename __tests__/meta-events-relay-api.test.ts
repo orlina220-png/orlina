@@ -67,8 +67,7 @@ describe('Meta event relay', () => {
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
-  it('sends nothing without advertising consent', async () => {
-    expect((await POST(relay(validEvent, { consent: null }))).status).toBe(204);
+  it('sends nothing for a visitor who declined advertising cookies', async () => {
     expect((await POST(relay(validEvent, { consent: 'denied' }))).status).toBe(204);
     expect(mocks.fetch).not.toHaveBeenCalled();
   });

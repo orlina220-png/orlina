@@ -15,6 +15,7 @@ export const orderEditSchema = z.object({
   customerName: z.string().trim().min(1).max(200).optional(),
   primaryPhone: z.string().trim().min(1).max(40).optional(),
   secondaryPhone: optionalText,
+  email: z.string().trim().max(254).pipe(z.union([z.literal(''), z.email()])).optional(),
   governorateCode: z.string().min(1).max(80).optional(),
   city: z.string().trim().min(1).max(300).optional(),
   streetAddress: z.string().trim().min(1).max(1000).optional(),

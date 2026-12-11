@@ -14,10 +14,12 @@ vi.mock('next/server', async importOriginal => {
 });
 vi.mock('@/lib/prisma', () => ({ prisma: {
   $transaction: mocks.transaction,
+  customer: { findUnique: vi.fn(async () => null) },
+  customerRestriction: { findMany: vi.fn(async () => []) },
   shippingGovernorate: { findUnique: mocks.governorate },
   order: { findUnique: mocks.existing },
 } }));
-vi.mock('@/lib/inventory', () => ({ decrementStockForOrder: mocks.stock }));
+vi.mock('@/lib/inventory', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/inventory')>()), decrementStockForOrder: mocks.stock }));
 vi.mock('@/lib/proof', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/proof')>(), validateAndConsumeProofToken: mocks.proof }));
 vi.mock('@/lib/whatsapp-delivery', () => ({ dispatchWhatsAppOrderConfirmation: vi.fn(async () => undefined) }));
 vi.mock('@/lib/admin-push', () => ({ sendAdminOrderPush: vi.fn(async () => undefined) }));
@@ -46,6 +48,8 @@ beforeEach(() => {
   mocks.updateProof.mockResolvedValue({ count: 1 });
   mocks.variants.mockResolvedValue([{ id: 'red', productId: 'bag', isAvailable: true, stock: 10, priceOverride: null, colorNameEn: 'Red', colorNameAr: '', colorHex: '#f00', sku: 'RED', product: { basePrice: 500, discountPrice: null, offerQuantity: null, offerPrice: null, nameEn: 'Bag', nameAr: '', isPublished: true, isArchived: false, images: [] } }]);
   mocks.transaction.mockImplementation(callback => callback({
+    $executeRaw: async () => 0,
+    customerRestriction: { findMany: async () => [] },
     productColorVariant: { findMany: mocks.variants },
     siteSetting: { findMany: async () => [] },
     customer: { findUnique: async () => null, create: async () => ({ id: 'customer-1' }) },

@@ -79,6 +79,10 @@ export default function PrivacyPolicyPage() {
               className="inline-flex items-center rounded-full border border-[#532735] px-4 py-2 text-xs font-semibold text-[#532735] transition-colors hover:bg-[#FCF7F8]"
             />
           </section>
+          <section className="space-y-2">
+            <h2 className="font-serif text-xl font-bold text-[#532735]">5. WhatsApp order confirmations</h2>
+            <p>If you opt in at checkout, ORLINA uses the WhatsApp Business Platform to send your confirmation and any reminders for that order. The message includes your name, primary phone as the recipient, order reference, products, total, payment method and delivery address. ORLINA records your opt-in and response. Reply STOP to withdraw permission for open orders.</p>
+          </section>
         </div>
       </div>
     </div>

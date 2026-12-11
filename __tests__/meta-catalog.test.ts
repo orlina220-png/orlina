@@ -78,3 +78,13 @@ describe('Meta catalog feed', () => {
     ]);
   });
 });
+
+describe('Meta catalog feed with R2 media', () => {
+  it('links the original photo instead of the WebP variant, because Meta documents JPEG/PNG', () => {
+    const r2 = 'https://orlina-media.example.workers.dev/catalog/0123456789abcdef0123456789abcdef';
+    const { items } = buildMetaCatalogItems([product({
+      images: [{ url: `${r2}/960.webp`, colorVariantId: null, isMain: true }],
+    })], { siteOrigin: 'https://orlina.example', brand: 'ORLINA' });
+    expect(items[0].image_link).toBe(`${r2}/original`);
+  });
+});

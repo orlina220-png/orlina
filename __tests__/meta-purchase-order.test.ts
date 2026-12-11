@@ -12,10 +12,12 @@ vi.mock('next/server', async (importOriginal) => {
 });
 vi.mock('@/lib/prisma', () => ({ prisma: {
   $transaction: mocks.transaction,
+  customer: { findUnique: vi.fn(async () => null) },
+  customerRestriction: { findMany: vi.fn(async () => []) },
   shippingGovernorate: { findUnique: vi.fn(async () => ({ code: 'cairo', nameEn: 'Cairo', nameAr: '', shippingFee: 65, isActive: true })) },
   order: { findUnique: mocks.existing },
 } }));
-vi.mock('@/lib/inventory', () => ({ decrementStockForOrder: vi.fn() }));
+vi.mock('@/lib/inventory', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/inventory')>()), decrementStockForOrder: vi.fn() }));
 vi.mock('@/lib/proof', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/proof')>(), validateAndConsumeProofToken: vi.fn() }));
 vi.mock('@/lib/whatsapp-delivery', () => ({ dispatchWhatsAppOrderConfirmation: vi.fn(async () => undefined) }));
 vi.mock('@/lib/admin-push', () => ({ sendAdminOrderPush: vi.fn(async () => undefined) }));
@@ -58,6 +60,8 @@ beforeEach(() => {
   mocks.createOrder.mockImplementation(async ({ data }) => ({ ...data, id: 'ord_42', createdAt: new Date() }));
   mocks.variants.mockResolvedValue([{ id: 'var_red', productId: 'prod_tote', isAvailable: true, stock: 10, priceOverride: null, colorNameEn: 'Red', colorNameAr: '', colorHex: '#f00', sku: 'RED', product: { basePrice: 500, discountPrice: null, offerQuantity: null, offerPrice: null, nameEn: 'Tote', nameAr: '', isPublished: true, isArchived: false, images: [] } }]);
   mocks.transaction.mockImplementation((callback) => callback({
+    $executeRaw: async () => 0,
+    customerRestriction: { findMany: async () => [] },
     productColorVariant: { findMany: mocks.variants },
     siteSetting: { findMany: async () => [] },
     customer: { findUnique: async () => null, create: async () => ({ id: 'cus_7' }) },
@@ -189,8 +193,8 @@ describe('Meta Purchase for new orders', () => {
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
-  it('sends nothing to Meta without advertising consent, and the order still succeeds', async () => {
-    const response = await POST(order(null));
+  it('sends nothing to Meta for a visitor who declined advertising cookies, and the order still succeeds', async () => {
+    const response = await POST(order('denied'));
     expect(response.status).toBe(200);
     expect((await response.json()).metaPurchase).toBeNull();
     expect(mocks.fetch).not.toHaveBeenCalled();

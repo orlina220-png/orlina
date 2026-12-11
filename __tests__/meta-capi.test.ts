@@ -1,7 +1,9 @@
 import { createHash } from 'crypto';
+import { NextRequest } from 'next/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildPurchaseCustomData,
+  getMetaRequestContext,
   buildPurchaseEvent,
   buildUserData,
   fbcFromUrl,
@@ -217,5 +219,34 @@ describe('public site origin for links sent to Meta', () => {
       context: { clientIp: null, userAgent: 'UA', fbp: null, fbc: null, consent: 'granted', marketingAllowed: true, pageUrl: null, requestOrigin: 'https://orlina-store.vercel.app' },
     });
     expect(built.event_source_url.startsWith('https://orlina-store.vercel.app/')).toBe(true);
+  });
+});
+
+describe('getMetaRequestContext client IP', () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const forged = () => new NextRequest('https://orlina-store.pages.dev/api/meta/events', {
+    headers: { 'x-forwarded-for': '203.0.113.9, 41.33.10.2', 'cf-connecting-ip': '41.33.10.2' },
+  });
+
+  it('uses the address Cloudflare observed, not a client-supplied X-Forwarded-For entry', () => {
+    vi.stubEnv('ORLINA_CLOUDFLARE', '1');
+    expect(getMetaRequestContext(forged()).clientIp).toBe('41.33.10.2');
+  });
+
+  it('keeps the platform-written X-Forwarded-For on Vercel, where CF-Connecting-IP is not trusted', () => {
+    vi.stubEnv('ORLINA_CLOUDFLARE', '');
+    expect(getMetaRequestContext(forged()).clientIp).toBe('203.0.113.9');
+  });
+});
+
+describe('automatic advertising consent (store owner decision)', () => {
+  it('treats visitors without a choice as accepted, but honours an explicit decline', async () => {
+    const { isMarketingAllowed } = await import('@/lib/analytics/consent');
+    const { META_CONSENT_REQUIRED } = await import('@/lib/analytics/meta-config');
+    expect(META_CONSENT_REQUIRED).toBe(process.env.NEXT_PUBLIC_META_CONSENT_REQUIRED === 'true');
+    expect(isMarketingAllowed('unset', false)).toBe(true);
+    expect(isMarketingAllowed('granted', false)).toBe(true);
+    expect(isMarketingAllowed('denied', false)).toBe(false);
+    expect(isMarketingAllowed('unset', true)).toBe(false);
   });
 });

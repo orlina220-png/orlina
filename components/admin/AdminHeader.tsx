@@ -12,7 +12,7 @@ interface NotificationItem { id: string; type: string; titleEn: string; messageE
 // New orders also arrive as push notifications, so the bell only needs a slow refresh.
 const NOTIFICATION_POLL_MS = 60_000;
 
-const SECTION_NAMES: Record<string, string> = { offers: 'Offers & promotions', categories: 'Categories', returns: 'Returns & exchanges', orders: 'Orders & invoices', products: 'Product collection', inventory: 'Inventory', shipping: 'Shipping', payments: 'Payments & proofs', contact: 'Customer messages', content: 'Content & campaigns', notifications: 'Notifications', exports: 'Exports', customers: 'Orders & invoices' };
+const SECTION_NAMES: Record<string, string> = { offers: 'Offers & promotions', categories: 'Categories', returns: 'Returns & exchanges', orders: 'Orders & invoices', products: 'Product collection', inventory: 'Inventory', shipping: 'Shipping', payments: 'Payments & proofs', contact: 'Customer messages', content: 'Content & campaigns', notifications: 'Notifications', exports: 'Exports', customers: 'Orders & invoices', whatsapp: 'WhatsApp' };
 
 export function AdminHeader({ onOpenMenu, menuOpen, menuButtonRef }: { onOpenMenu: () => void; menuOpen: boolean; menuButtonRef: RefObject<HTMLButtonElement | null> }) {
   const router = useRouter();
@@ -24,6 +24,7 @@ export function AdminHeader({ onOpenMenu, menuOpen, menuButtonRef }: { onOpenMen
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const bellContainer = useRef<HTMLDivElement>(null);
   const bellButton = useRef<HTMLButtonElement>(null);
+  const latestNotification = useRef<string | null | undefined>(undefined);
   const section = SECTION_NAMES[pathname.split('/')[2]] || 'Overview';
 
   useEffect(() => {
@@ -41,7 +42,14 @@ export function AdminHeader({ onOpenMenu, menuOpen, menuButtonRef }: { onOpenMen
         if (res.ok) {
           const data = await res.json();
           if (active) {
-            setNotifications(data.notifications || []);
+            const items: NotificationItem[] = data.notifications || [];
+            const seen = latestNotification.current;
+            const seenIndex = seen ? items.findIndex(item => item.id === seen) : -1;
+            const newItems = seenIndex < 0 ? items : items.slice(0, seenIndex);
+            const orders = newItems.filter(item => item.type.startsWith('WHATSAPP_')).flatMap(item => item.orderId ?? []);
+            latestNotification.current = items[0]?.id ?? null;
+            if (seen !== undefined && orders.length) window.dispatchEvent(new CustomEvent('orlina-whatsapp-order-update', { detail: orders }));
+            setNotifications(items);
             setUnreadCount(data.unreadCount || 0);
           }
         }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { decrementStockForOrder, restoreStockForOrder } from '../lib/inventory';
+import { decrementStockForOrder, InventoryUnavailableError, restoreStockForOrder } from '../lib/inventory';
 import type { DbClient } from '../lib/inventory';
 
 describe('decrementStockForOrder', () => {
@@ -75,6 +75,9 @@ describe('decrementStockForOrder', () => {
     await expect(
       decrementStockForOrder([{ productId: 'p1', colorVariantId: 'v1', quantity: 5 }], tx)
     ).rejects.toThrow('Insufficient inventory for "Clara Bag" (Burgundy). Available: 3, requested: 5.');
+    await expect(
+      decrementStockForOrder([{ productId: 'p1', colorVariantId: 'v1', quantity: 5 }], tx)
+    ).rejects.toBeInstanceOf(InventoryUnavailableError);
   });
 
   it('correctly aggregates duplicate line items for the same variant and checks total quantity', async () => {
@@ -217,40 +220,47 @@ describe('restoreStockForOrder', () => {
           id: 'order-1',
           orderStatus: 'CONFIRMED',
           cancelledAt: null,
+          updatedAt: new Date(),
           items: [
-            { colorVariantId: 'v1', quantity: 2 },
-            { colorVariantId: 'v1', quantity: 1 },
-            { colorVariantId: 'v2', quantity: 3 },
+            { id: 'i1', colorVariantId: 'v1', quantity: 2, stockReserved: true, stockRestocked: false },
+            { id: 'i2', colorVariantId: 'v1', quantity: 1, stockReserved: true, stockRestocked: false },
+            { id: 'i3', colorVariantId: 'v2', quantity: 3, stockReserved: true, stockRestocked: false },
+            { id: 'i4', colorVariantId: 'v3', quantity: 4, stockReserved: false, stockRestocked: true },
           ],
         }),
-        update: vi.fn().mockResolvedValue({}),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
+      orderItem: { updateMany: vi.fn() },
       productColorVariant: {
         update: vi.fn().mockResolvedValue({}),
       },
     } as unknown as DbClient;
 
     const restored = await restoreStockForOrder('order-1', 'Customer requested cancellation', tx);
-    expect(restored).toBe(true);
+    expect(restored).toEqual(['v1', 'v2']);
 
     // Consolidated: v1 has 2 + 1 = 3, v2 has 3
     expect(tx.productColorVariant.update).toHaveBeenCalledTimes(2);
     expect(tx.productColorVariant.update).toHaveBeenCalledWith({
       where: { id: 'v1' },
-      data: { stock: { increment: 3 } },
+      data: { stock: { increment: 3 }, restockedAt: expect.any(Date) },
     });
     expect(tx.productColorVariant.update).toHaveBeenCalledWith({
       where: { id: 'v2' },
-      data: { stock: { increment: 3 } },
+      data: { stock: { increment: 3 }, restockedAt: expect.any(Date) },
     });
 
-    expect(tx.order.update).toHaveBeenCalledWith({
-      where: { id: 'order-1' },
+    expect(tx.order.updateMany).toHaveBeenCalledWith({
+      where: { id: 'order-1', updatedAt: expect.any(Date), orderStatus: 'CONFIRMED' },
       data: {
         orderStatus: 'CANCELLED',
+        updatedAt: expect.any(Date),
         cancelledAt: expect.any(Date),
         cancellationReason: 'Customer requested cancellation',
       },
+    });
+    expect(tx.orderItem.updateMany).toHaveBeenCalledWith({
+      where: { orderId: 'order-1', id: { in: ['i1', 'i2', 'i3'] } }, data: { stockReserved: false, stockRestocked: true },
     });
   });
 });

@@ -8,7 +8,8 @@ import { MobileBottomNav } from './MobileBottomNav';
 import { CartDrawer } from '../cart/CartDrawer';
 import { FullscreenSearchModal } from '../search/FullscreenSearchModal';
 import { StoreExperienceEffects } from './StoreExperienceEffects';
-import { OfferPopup } from './OfferPopup';import type { CategoryItem } from '@/components/home/ShopByCategorySection';
+import { OfferPopup } from './OfferPopup';
+import type { CategoryItem } from '@/components/home/ShopByCategorySection';
 
 export function StoreLayoutClient({
   children,
@@ -21,8 +22,10 @@ export function StoreLayoutClient({
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
   const isAdminRoute = pathname?.startsWith('/admin');
+  // The Access Denied page stands alone: no navigation into routes the visitor cannot open.
+  const isBareRoute = isAdminRoute || pathname === '/access-denied';
 
-  if (isAdminRoute) {
+  if (isBareRoute) {
     return <>{children}</>;
   }
 

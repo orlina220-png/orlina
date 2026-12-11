@@ -70,7 +70,8 @@ export function MetaPixelProvider({ pixelId, consentRequired, relayEnabled }: Me
   const pathname = usePathname() ?? '/';
   const consent = useSyncExternalStore<ConsentState | null>(subscribeToConsent, readConsentCookie, consentOnServer);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
-  const isAdminRoute = pathname.startsWith('/admin');
+  // No consent prompt where nothing is ever tracked and the page must stay clear: admin and Access Denied.
+  const isAdminRoute = pathname.startsWith('/admin') || pathname === '/access-denied';
   const pixelConfigured = isValidPixelId(pixelId);
   const allowed = consent !== null && pixelConfigured && isMarketingAllowed(consent, consentRequired);
   // Private pages (admin, order confirmation, tracking, receipt) never load or talk to Meta,

@@ -187,7 +187,10 @@ export function getMetaRequestContext(req: NextRequest, consentRequired?: boolea
     pageUrl = null;
   }
   return {
-    clientIp: firstForwardedIp(req.headers.get('x-forwarded-for')) ?? firstForwardedIp(req.headers.get('x-real-ip')),
+    // On Cloudflare the first X-Forwarded-For entry is whatever the client sent; CF-Connecting-IP is
+    // set by Cloudflare. Vercel overwrites X-Forwarded-For but passes CF-Connecting-IP through untouched.
+    clientIp: (process.env.ORLINA_CLOUDFLARE === '1' ? firstForwardedIp(req.headers.get('cf-connecting-ip')) : null)
+      ?? firstForwardedIp(req.headers.get('x-forwarded-for')) ?? firstForwardedIp(req.headers.get('x-real-ip')),
     userAgent: req.headers.get('user-agent'),
     fbp: sanitizeFbCookie(req.cookies.get('_fbp')?.value),
     // fbclid is case sensitive, so read it from the raw referer, not the sanitised copy.

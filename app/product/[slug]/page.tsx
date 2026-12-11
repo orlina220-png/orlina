@@ -1,10 +1,8 @@
 import { notFound } from 'next/navigation';
-import Link from '@/components/ui/IntentLink';
 import { prisma } from '@/lib/prisma';
 import { ProductViewClient } from '@/components/product/ProductViewClient';
 import type { Metadata } from 'next';
-import { ChevronRight } from 'lucide-react';
-import { isVideoMediaUrl } from '@/lib/media';
+import { isVideoMediaUrl, shareImageUrl } from '@/lib/media';
 import { cache } from 'react';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
 
@@ -12,9 +10,12 @@ import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
 // Cached for a day; admin edits and orders that move stock refresh it at once (see lib/catalog-cache.ts).
 export const revalidate = 86400;
 
-export async function generateStaticParams() {
-  return [];
-}
+// An empty list turns on ISR for product pages. The Cloudflare Pages backend has no durable ISR
+// store yet and renders every page per request (see app/layout.tsx), so it leaves ISR off; an
+// ISR route that reads request-time data fails there with DYNAMIC_SERVER_USAGE.
+export const generateStaticParams = process.env.ORLINA_PAGES_PRODUCTION === '1'
+  ? undefined
+  : async () => [];
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -41,7 +42,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   const title = product.seoTitleEn || `${product.nameEn} — Luxury Handbag`;
   const description = product.seoDescEn || product.descriptionEn;
-  const img = product.images.find((image) => !isVideoMediaUrl(image.url))?.url || '/brand/campaign-see-yourself.jpeg';
+  const photo = product.images.find((image) => !isVideoMediaUrl(image.url))?.url;
+  const img = photo ? shareImageUrl(photo) : '/brand/campaign-see-yourself.jpeg';
 
   return {
     title,

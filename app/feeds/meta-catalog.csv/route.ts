@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'crypto';
-import { NextRequest, NextResponse } from 'next/server';
+import { connection, NextRequest, NextResponse } from 'next/server';
 import { unstable_cache } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { STORE_CATALOG_TAG } from '@/lib/catalog-cache';
@@ -55,6 +55,7 @@ function keyMatches(provided: string | null, expected: string): boolean {
 }
 
 export async function GET(req: NextRequest) {
+  if (process.env.ORLINA_PAGES_PRODUCTION === '1') await connection();
   const requiredKey = (process.env.META_CATALOG_FEED_TOKEN || '').trim();
   if (requiredKey && !keyMatches(req.nextUrl.searchParams.get('key'), requiredKey)) {
     return new NextResponse('Unauthorized', { status: 401, headers: { 'Cache-Control': 'no-store' } });

@@ -5,18 +5,44 @@ import { prisma } from '@/lib/prisma';
 import { calculateFinancials, roundEgp } from '@/lib/money';
 import { PaymentProofTokenError, validateAndConsumeProofToken } from '@/lib/proof';
 import { requiresShippingPrepayment } from '@/lib/shipping-prepayment';
-import { decrementStockForOrder } from '@/lib/inventory';
+import { decrementStockForOrder, InventoryUnavailableError } from '@/lib/inventory';
 import { isValidEgyptianPhone, normalizeEgyptianPhone } from '@/lib/phone';
 import { createNextOrderNumber } from '@/lib/order-number';
 import { cartItemsSchema, CartQuoteError, quoteCart } from '@/lib/cart-quote';
-import { dispatchWhatsAppOrderConfirmation } from '@/lib/whatsapp-delivery';
+import { dispatchWhatsAppOrderConfirmation, startWhatsAppConfirmation } from '@/lib/whatsapp-delivery';
 import { sendAdminOrderPush } from '@/lib/admin-push';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
 import { revalidateStorefrontStock } from '@/lib/catalog-cache';
 import { purchaseEventId, type MetaBrowserEvent } from '@/lib/analytics/meta-config';
+import { ensureDeviceCookie, newDeviceId, readDeviceId, trustedClientIp } from '@/lib/request-identity';
+import { deviceHash, identifierHash } from '@/lib/restrictions/identifiers';
+import { CUSTOMER_RESTRICTED_MESSAGE } from '@/lib/restrictions/policy';
+import {
+  applyAccessMarker,
+  assertNotRestrictedInTransaction,
+  buildSubject,
+  checkRestrictions,
+  CustomerRestrictedError,
+  recordBlockedAttempt,
+  RestrictionCheckUnavailableError,
+  type RestrictionMatch,
+} from '@/lib/restrictions/enforcement';
 import { buildPurchaseCustomData, buildPurchaseEvent, getMetaRequestContext, isMetaCapiConfigured, sendMetaEvents } from '@/lib/analytics/meta-capi';
 
 export const maxDuration = 20;
+
+const ORDER_SCOPES = ['ORDER', 'SITE'] as const;
+
+/** Neutral refusal: never says why, which identifier matched or which restriction applies. */
+async function restrictedResponse(matches: RestrictionMatch[]) {
+  const response = NextResponse.json(
+    { error: CUSTOMER_RESTRICTED_MESSAGE, code: 'CHECKOUT_UNAVAILABLE' },
+    { status: 403, headers: { 'Cache-Control': 'private, no-store' } },
+  );
+  await applyAccessMarker(response, matches).catch(() => undefined);
+  after(() => recordBlockedAttempt(matches, 'BLOCKED_ORDER'));
+  return response;
+}
 
 async function replayOrder(idempotencyKey: string, primaryPhone: string) {
   const order = await prisma.order.findUnique({
@@ -55,6 +81,8 @@ async function createOrder(req: NextRequest) {
       items,
       idempotencyKey,
       expectedSubtotal,
+      whatsAppConsent,
+      preferredLanguage,
     } = body;
 
     // 1. Validate customer input
@@ -125,7 +153,23 @@ async function createOrder(req: NextRequest) {
       if (replay) return replay;
     }
 
-    // 4. Fetch authoritative governorate shipping fee from database
+    // 4. Customer restrictions: authoritative database check (never cached). Matches on the
+    // normalized phones, the customer record, the checkout device cookie and the platform-supplied
+    // client IP. Logging out or checking out as a guest cannot avoid the phone match.
+    const deviceId = readDeviceId(req);
+    const checkoutDeviceId = deviceId ?? newDeviceId();
+    const checkoutIp = trustedClientIp(req.headers);
+    const existingCustomer = await prisma.customer.findUnique({ where: { primaryPhone: normalizedPrimary }, select: { id: true } });
+    const restrictionSubject = buildSubject({
+      phones: [normalizedPrimary, normalizedSecondary],
+      customerId: existingCustomer?.id,
+      deviceId,
+      ip: checkoutIp,
+    });
+    const restrictionCheck = await checkRestrictions(restrictionSubject, ORDER_SCOPES);
+    if (restrictionCheck.matches.length) return restrictedResponse(restrictionCheck.matches);
+
+    // 5. Fetch authoritative governorate shipping fee from database
     const governorate = await prisma.shippingGovernorate.findUnique({
       where: { code: governorateCode.toLowerCase().trim() },
     });
@@ -158,6 +202,10 @@ async function createOrder(req: NextRequest) {
     }
 
     const result = await prisma.$transaction(async (tx) => {
+      // Re-check under a per-phone advisory lock shared with restriction creation, so a block that
+      // commits before this order is always seen and a block committed after it cannot race it.
+      if (restrictionCheck.installed) await assertNotRestrictedInTransaction(tx, restrictionSubject, ORDER_SCOPES);
+
       // Prices, active promotions and stock are resolved server-side at order time.
       const quote = await quoteCart(parsedItems.data, tx);
       if (expectedSubtotal !== undefined && Math.round(expectedSubtotal * 100) !== Math.round(quote.total * 100)) {
@@ -251,6 +299,8 @@ async function createOrder(req: NextRequest) {
           remainingDue,
           trackingToken,
           idempotencyKey: idempotencyKey || null,
+          ...(restrictionCheck.installed && { clientDeviceHash: deviceHash(checkoutDeviceId) }),
+          ...(restrictionCheck.installed && checkoutIp && { clientIpHash: identifierHash('IP', checkoutIp) }),
           items: {
             create: validatedItems.map((item) => ({
               productId: item.productId,
@@ -272,9 +322,7 @@ async function createOrder(req: NextRequest) {
         },
       });
 
-      await tx.whatsAppOrderConfirmation.create({
-        data: { orderId: order.id },
-      });
+      const whatsAppQueued = whatsAppConsent === true && await startWhatsAppConfirmation(tx, order.id, normalizedPrimary, preferredLanguage);
 
       // E. Create Payment record
       const payment = await tx.payment.create({
@@ -315,6 +363,7 @@ async function createOrder(req: NextRequest) {
         financials,
         proofRecord,
         lines: validatedItems,
+        whatsAppQueued,
       };
     }, { timeout: 15000 });
 
@@ -354,14 +403,13 @@ async function createOrder(req: NextRequest) {
           finalTotal: result.order.finalTotal,
           paymentMethod: result.order.paymentMethod,
         }).catch((err) => console.error('[Admin push] Unexpected dispatch error:', err)),
-        dispatchWhatsAppOrderConfirmation(result.order.id).catch((err) => console.error(
-          '[WhatsApp Cloud API] Unexpected dispatch error:',
-          err instanceof Error ? err.name : 'UnknownError'
-        )),
+        result.whatsAppQueued ? dispatchWhatsAppOrderConfirmation(result.order.id).catch(() => console.error(
+          JSON.stringify({ event: 'whatsapp_checkout_dispatch_failed' }),
+        )) : Promise.resolve(),
       ]);
     });
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
       orderId: result.order.id,
       paymentProofId: result.proofRecord?.proofId || null,
@@ -376,7 +424,17 @@ async function createOrder(req: NextRequest) {
       expectedRemainingDue: result.financials.expectedRemainingDue,
       metaPurchase,
     });
+    // Later orders from this browser can be linked to the same checkout device.
+    if (restrictionCheck.installed) ensureDeviceCookie(req, response, checkoutDeviceId);
+    return response;
   } catch (err: unknown) {
+    if (err instanceof CustomerRestrictedError) return restrictedResponse(err.matches);
+    if (err instanceof RestrictionCheckUnavailableError) {
+      return NextResponse.json(
+        { error: 'We could not verify your order right now. Please try again in a moment.' },
+        { status: 503, headers: { 'Cache-Control': 'private, no-store', 'Retry-After': '10' } },
+      );
+    }
     if (err instanceof CartQuoteError) return NextResponse.json({ error: err.message, ...(err.status === 409 && err.message.startsWith('Prices or offers') ? { code: 'PRICE_CHANGED' } : {}) }, { status: err.status });
     const proofConflict = err instanceof PaymentProofTokenError;
     const writeConflict = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
@@ -385,6 +443,8 @@ async function createOrder(req: NextRequest) {
       if (replay) return replay;
     }
     if (proofConflict) return NextResponse.json({ error: err.message }, { status: 409 });
+    // Another customer bought the last unit first; the transaction rolled back, so nothing was charged.
+    if (err instanceof InventoryUnavailableError) return NextResponse.json({ error: err.message, code: 'OUT_OF_STOCK' }, { status: 409 });
     console.error('Order creation error:', err instanceof Error ? err.name : 'UnknownError');
     return NextResponse.json(
       { error: 'An unexpected error occurred while placing your order.' },

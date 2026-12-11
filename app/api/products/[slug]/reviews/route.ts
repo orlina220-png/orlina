@@ -3,6 +3,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { isValidEgyptianPhone, normalizeEgyptianPhone } from '@/lib/phone';
 import { prisma } from '@/lib/prisma';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
+import { readDeviceId, trustedClientIp } from '@/lib/request-identity';
+import { CUSTOMER_RESTRICTED_MESSAGE } from '@/lib/restrictions/policy';
+import { buildSubject, checkRestrictions, RestrictionCheckUnavailableError } from '@/lib/restrictions/enforcement';
 
 export const dynamic = 'force-dynamic';
 
@@ -92,6 +95,19 @@ export const POST = withDatabaseDiagnostics(
 
     const { slug } = await params;
     const phone = normalizeEgyptianPhone(parsed.data.phone);
+
+    // A visitor blocked from the whole website cannot post reviews either (an order-only block can).
+    try {
+      const restriction = await checkRestrictions(buildSubject({ phones: [phone], deviceId: readDeviceId(request), ip: trustedClientIp(request.headers) }), ['SITE']);
+      if (restriction.matches.length) {
+        return NextResponse.json({ error: CUSTOMER_RESTRICTED_MESSAGE }, { status: 403, headers: { 'Cache-Control': 'private, no-store' } });
+      }
+    } catch (error) {
+      if (error instanceof RestrictionCheckUnavailableError) {
+        return NextResponse.json({ error: 'Reviews are temporarily unavailable.' }, { status: 503, headers: { 'Cache-Control': 'private, no-store' } });
+      }
+      throw error;
+    }
 
     try {
       const result = await prisma.$transaction(async (tx) => {

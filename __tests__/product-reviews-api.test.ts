@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   orderFindFirst: vi.fn(),
   reviewCreate: vi.fn(),
   transaction: vi.fn(),
+  restrictionFindMany: vi.fn(),
 }));
 
 vi.mock('@/lib/prisma', () => ({
@@ -17,6 +18,7 @@ vi.mock('@/lib/prisma', () => ({
       aggregate: mocks.reviewAggregate,
     },
     $transaction: mocks.transaction,
+    customerRestriction: { findMany: mocks.restrictionFindMany },
   },
 }));
 
@@ -34,7 +36,9 @@ function request(body: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  process.env.AUTH_SECRET ||= 'test-secret-with-at-least-thirty-two-characters';
   mocks.reviewFindMany.mockResolvedValue([]);
+  mocks.restrictionFindMany.mockResolvedValue([]);
   mocks.reviewAggregate.mockResolvedValue({ _avg: { rating: null }, _count: { _all: 0 } });
   mocks.productFindFirst.mockResolvedValue({ id: 'product-1' });
   mocks.orderFindFirst.mockResolvedValue({ id: 'delivered-order-1' });
@@ -113,6 +117,13 @@ describe('product reviews API', () => {
       select: { id: true, customerName: true },
     });
     expect(mocks.reviewCreate).not.toHaveBeenCalled();
+  });
+
+  it('refuses a reviewer blocked from the whole website', async () => {
+    mocks.restrictionFindMany.mockResolvedValue([{ id: 'cmi8x1k2p0000abcd1234efgh', scope: 'SITE', expiresAt: null, identifiers: [{ kind: 'PHONE' }] }]);
+    const response = await POST(request(JSON.stringify({ reviewerName: 'Nour', phone: '01012345678', rating: 5, comment: 'A lovely everyday bag.' })), context);
+    expect(response.status).toBe(403);
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
   it('normalizes the phone and creates a review without returning order details', async () => {

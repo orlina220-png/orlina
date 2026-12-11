@@ -54,9 +54,9 @@ describe('Meta Lead from the contact form', () => {
     expect(JSON.stringify(event)).not.toContain('quote');
   });
 
-  it('sends no Lead when validation fails or consent is missing', async () => {
+  it('sends no Lead when validation fails or the visitor declined advertising cookies', async () => {
     expect((await POST(contact('granted', { phone: '123' }))).status).toBe(400);
-    const json = await (await POST(contact(null))).json();
+    const json = await (await POST(contact('denied'))).json();
     expect(json.success).toBe(true);
     expect(json.metaLead).toBeNull();
     expect(mocks.fetch).not.toHaveBeenCalled();

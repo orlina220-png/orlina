@@ -50,13 +50,6 @@ interface FullscreenSearchModalProps {
   onClose: () => void;
 }
 
-const DEFAULT_HISTORY_EN = [
-  'how to get famous on Dribbble',
-  'get clients easily',
-  'google',
-  'how to cook pasta',
-];
-
 const DEFAULT_HISTORY_STORE_EN = [
   'Classic Tote',
   'Shoulder Bag',

@@ -48,6 +48,11 @@ if (isMain) {
   const root = cloudflareArtifact ? path.resolve('.open-next/assets') : process.cwd();
   const found = findSensitiveFiles(root);
   if (cloudflareArtifact) {
+    // Files traced into the server bundle ship inside the Worker, so they get the same scan.
+    const server = path.resolve('.open-next/server-functions/default');
+    found.push(...findSensitiveFiles(server).map(({ file, reason }) => ({ file: `server-functions/default/${file}`, reason })));
+  }
+  if (cloudflareArtifact) {
     const file = '.open-next/cloudflare/next-env.mjs';
     const generated = readFileSync(file, 'utf8').replace(/\r\n/g, '\n').trim();
     if (generated !== 'export const production = {};\nexport const development = {};\nexport const test = {};') {

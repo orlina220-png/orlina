@@ -69,7 +69,7 @@ export function OfferPopup() {
 
   if (!open || HIDDEN_PATHS.some(path => pathname?.startsWith(path))) return null;
 
-  const [featured, ...others] = offers;
+  const [featured] = offers;
   const name = (offer: Offer) => (isRtl && offer.nameAr ? offer.nameAr : offer.nameEn);
   const description = (offer: Offer) => offerDescription(offer, isRtl).split(' · ')[0];
   const num = (value: number) => value.toLocaleString(isRtl ? 'ar-EG' : 'en-US');

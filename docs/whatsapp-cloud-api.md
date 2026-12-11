@@ -1,93 +1,116 @@
-# WhatsApp Cloud API
+# ORLINA WhatsApp Cloud API
 
-## What this integration does
+## What ships
 
-- Creates one WhatsApp confirmation record in the same PostgreSQL transaction as each successfully created order.
-- Sends the configured approved template after the order response, without making checkout success depend on WhatsApp availability.
-- Uses a database claim and unique order relation to prevent repeat sends for an order.
-- Saves the Cloud API message ID and tracks `SENT`, `DELIVERED`, `READ`, `FAILED`, and uncertain outcomes.
-- Verifies Meta webhook challenge requests and HMAC-SHA256 POST signatures.
-- Stores inbound message IDs and message status events idempotently. It does not store inbound message content or implement an automated reply flow.
+ORLINA uses Meta's Cloud API directly. An unchecked, optional checkout control records order-specific consent against the primary phone number. Checkout saves consent, the response deadline and the initial Utility message in the same PostgreSQL transaction as the order. The API send happens after checkout responds. Existing orders retain their message history and are excluded from automatic sends until a new order captures consent. Replying `STOP` withdraws consent for the existing orders attached to that number. [WhatsApp Business Messaging Policy](https://business.whatsapp.com/policy)
 
-The sender does not fall back to a free-form message if template configuration is missing or rejected. A network timeout is recorded as `UNKNOWN`, not retried automatically, because Meta may have accepted a request before the connection failed. HTTP 429 responses are retried up to two times only when the retry delay is at most two seconds.
+Confirmation and delivery have independent histories. One valid customer decision closes the order's original interaction. Each button is authenticated, scoped to its message and order revision, and checked against the sender, account, phone ID, message context and deadline. If Meta omits a sender's phone, the integration uses the business-scoped ID previously bound by a signed delivery event to the verified recipient. The acknowledgment is queued as a service reply inside the customer's 24-hour reply window. [Meta message endpoint](https://developers.facebook.com/documentation/business-messaging/whatsapp/reference/whatsapp-business-phone-number/message-api) · [Meta message webhook reference](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages)
 
-## Template contract
+COD confirmation moves the order to `CONFIRMED`. A confirmation with an unverified deposit leaves the order in its existing payment-review workflow. Cancelled orders release reserved items once. If an upfront payment was involved, ORLINA preserves payment proof and verification amounts, and opens a refund-review notification for an administrator to reconcile the transfer. The application has no automated refund provider. The repository's shipping setup consists of governorate rules and manual fulfillment updates. When an operator uses an external courier portal, mark the order `SHIPPED` in ORLINA before submitting it there. A provider booking that exists only outside ORLINA is invisible to the application.
 
-Set `META_WHATSAPP_TEMPLATE_NAME` and `META_WHATSAPP_TEMPLATE_LANGUAGE` to an approved template and the exact language code shown by WhatsApp Manager. The implementation supplies five **body** text parameters in this order:
+Cloudflare's private backend runs a five-minute Cron Trigger for outstanding messages, retries, reminder scheduling and expirations. The first reminder is due after Meta accepts the first send. Reminders run only while the order is eligible. Automatic cancellation defaults to off. When enabled, it applies only to unanswered cash orders without an upfront transfer where the current message revision was delivered before expiry. A send already in flight can complete after the order closes. [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
 
-1. Customer name
-2. Order number
-3. Order items, with each available product name, color, quantity, and line subtotal
-4. Final total formatted in EGP
-5. Delivery address, from the saved street, building details, city, and governorate
+Explicit throttling responses retry with exponential backoff and respect `Retry-After`. Network timeouts, HTTP 5xx responses, and interrupted sends enter an uncertain state. The sender correlates later Meta webhooks through opaque callback data. ORLINA holds uncertain sends for reconciliation because Meta may already have accepted them. The admin dashboard identifies these cases separately. Webhook deduplication records contain IDs and timestamps, and new rows expire after 30 days. Existing webhook data and order audit records are retained.
 
-Create an approved **Utility** template in WhatsApp Manager with exactly five body placeholders, for example:
+## Runtime environment
+
+Set these at runtime on the private Cloudflare Worker (`orlina-backend`) or on the Vercel project serving the webhook. Use each environment's secret manager and retain any existing credentials already configured. The primary names take precedence when both are set.
+
+| Primary name | Existing compatibility alias or purpose |
+| --- | --- |
+| `WHATSAPP_ACCESS_TOKEN` | `META_WHATSAPP_TOKEN`. System-user token with the messaging and management permissions. |
+| `WHATSAPP_PHONE_NUMBER_ID` | `META_WHATSAPP_PHONE_NUMBER_ID`. Meta phone number ID, separate from the displayed number. |
+| `WHATSAPP_BUSINESS_ACCOUNT_ID` | `META_WHATSAPP_BUSINESS_ACCOUNT_ID`. WABA ID used to validate events and look up approved templates. |
+| `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | `META_WHATSAPP_VERIFY_TOKEN` or `WHATSAPP_VERIFY_TOKEN`. The value entered when configuring the callback. |
+| `WHATSAPP_APP_SECRET` | `META_WHATSAPP_APP_SECRET`. App secret for POST signature validation and button tokens. |
+| `WHATSAPP_TEMPLATE_NAME` | `META_WHATSAPP_TEMPLATE_NAME`. Fallback when no confirmation template is saved in admin. |
+| `WHATSAPP_TEMPLATE_LANGUAGE` | `META_WHATSAPP_TEMPLATE_LANGUAGE`. Set to `ar` for the Arabic-only server template. Leave it empty to use the checkout language with an approved bilingual template. |
+| `WHATSAPP_API_VERSION` | `META_WHATSAPP_API_VERSION`. Defaults to `v27.0`. Check support for the version configured in the target environment. |
+| `CRON_SECRET` | Private scheduler authorization. The Worker invokes the endpoint internally. Vercel's scheduler passes the bearer automatically when configured. |
+| `WHATSAPP_TEST_RECIPIENT` | Optional, controlled Meta test recipient in international format. The dashboard only sends the standard `hello_world` template to this server-configured number. |
+| `DATABASE_URL`, `DIRECT_URL` | Existing PostgreSQL runtime and migration connections. Use the direct or session-pooler URL for migration. |
+
+Keep server variables out of public build settings and `NEXT_PUBLIC_*`. The checkout language selects `ar` or `en_US`. The admin language is the fallback for checkout clients that omit a preference. [Meta Graph API version changelog](https://developers.facebook.com/documentation/development/graph-api/changelog)
+
+## Meta dashboard setup
+
+1. In Meta for Developers, open **My Apps** and select the business app attached to ORLINA's WABA. For a new app, choose **Connect with customers through WhatsApp** during app creation. Select the business portfolio, then open **Customize use case → Connect on WhatsApp → Quickstart → Start using the API**. In **API Setup**, record the **Phone number ID** and **WhatsApp Business Account ID**. Add a team-controlled **To** number if you are using Meta's test sender. [Meta App Dashboard](https://developers.facebook.com/apps/) · [Meta WhatsApp setup](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started)
+2. In **Business Settings → Users → System Users**, select the existing system user with access to the app and WABA. Assign those assets if this is a new setup. Use a token with `whatsapp_business_messaging` for sends and `whatsapp_business_management` for the WABA and template checks. In **App settings → Basic**, locate the app secret for the same app. Set the corresponding runtime configuration on the approved environment. [Meta WhatsApp authentication](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview)
+3. In **Customize use case → Connect on WhatsApp → Configuration → Webhooks**, choose **Edit** or **Configure**. Set the callback to the public site URL followed by `/api/webhooks/whatsapp`. The repository's Pages hostname gives `https://orlina-store.pages.dev/api/webhooks/whatsapp`. Enter the configured verify token and select **Verify and save**. In the webhook fields for **WhatsApp Business Account**, subscribe to `messages`. Confirm that this app is subscribed to the selected WABA. If a shared Meta app already delivers production traffic to Vercel, coordinate any callback cutover after the new endpoint is verified and the previous deployment is retired. [Meta callback verification](https://developers.facebook.com/docs/graph-api/webhooks/getting-started) · [WABA subscribed apps](https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/subscribed_apps)
+4. Open **WhatsApp Manager → Message templates** and check for a compatible approved template. If needed, create the Arabic Utility template below. Use positional variables and add the supplied examples and two **Quick reply** buttons in order. Submit it for review and wait for `APPROVED`. [Meta template categories](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-categorization) · [Meta template components](https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/message_templates/)
+5. In ORLINA, open **Admin → WhatsApp → WhatsApp settings**. Select **Test API connection** to verify Meta access. Leave the confirmation and reminder names blank to use the server-configured Arabic template for both. Set an explicit name to select a different approved bilingual template. **Send test message** sends only to the configured test recipient. Confirm the test message and a signed Meta callback on a controlled environment before enabling automatic sending for customer orders.
+
+ORLINA's Messaging Account uses Meta's account-level callback override to route `messages` to the Cloudflare Pages URL. Verify the app and `override_callback_uri` through the account's `subscribed_apps` endpoint. Meta still uses the app's default callback for fields that do not support an override. [Meta webhook overrides](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/override)
+
+## Utility templates for Meta review
+
+Set the header type to **Text** with no variables. Keep the six positional body variables and keep the quick replies in this exact order so the server can associate each reply with the right action. Send only transactional order details, without promotion. Meta makes the approval decision. If you use bilingual templates, use the same name for both languages.
+
+### `orlina_order_confirmation_v1` · English (US), `en_US`
+
+**Header** `ORLINA — Order Confirmation`
 
 ```text
-مرحبًا {{1}}، استلمنا طلبك رقم {{2}}.
+Hello {{1}},
+
+Thank you for shopping with ORLINA. We received your order.
+
+Order Number: {{2}}
+Products: {{3}}
+Total: {{4}} EGP
+Payment Method: {{5}}
+Delivery Address: {{6}}
+
+Please confirm or cancel your order using the buttons below.
+```
+
+**Quick replies** `Confirm Order` then `Cancel Order`
+
+**Body examples in order** `Mariam Hassan` · `ORL-1025` · `Leather handbag (Black) ×1` · `1065.00` · `Cash on delivery` · `12 Example Street, Building 3, Maadi, Cairo`
+
+### `orlina_order_confirmation` · Arabic, `ar`
+
+**Header** `تأكيد طلب ORLINA`
+
+```text
+أهلاً {{1}} 🤍
+
+شكراً لاختيارك ORLINA.
+
+تفاصيل طلبك:
+
+رقم الطلب: {{2}}
 المنتجات: {{3}}
-الإجمالي: {{4}}
-عنوان التوصيل: {{5}}
+الإجمالي: {{4}} جنيه
+طريقة الدفع: {{5}}
+عنوان التوصيل: {{6}}
+
+يرجى تأكيد أو إلغاء طلبك باستخدام الأزرار بالأسفل.
 ```
 
-Use the exact template name and language selected in WhatsApp Manager in the Vercel variables. Submit the template for review and wait until it is approved before expecting order messages to send. Do not configure `hello_world` as the order template. The template body must use the placeholder order above; a different parameter structure will not be compatible.
+**Quick replies** `تأكيد الطلب` then `إلغاء الطلب`
 
-## Environment variables
+**Body examples in order** `مريم حسن` · `ORL-1025` · `حقيبة جلدية (أسود) ×1` · `1065.00` · `الدفع عند الاستلام` · `١٢ شارع المثال، مبنى ٣، المعادي، القاهرة`
 
-Set these in **Vercel → Project → Settings → Environment Variables** for each environment where sending or webhooks are enabled. Keep the token and secrets server-only; do not prefix them with `NEXT_PUBLIC_`.
+For a bilingual `orlina_order_confirmation_v1` template, use this Arabic content under that name alongside its English version.
 
-| Variable | Required | Notes |
-| --- | --- | --- |
-| `META_WHATSAPP_TOKEN` | Yes for sending | Permanent/system-user access token with WhatsApp messaging permissions. |
-| `META_WHATSAPP_PHONE_NUMBER_ID` | Yes for sending | Phone Number ID used by `/{PHONE_NUMBER_ID}/messages`. |
-| `META_WHATSAPP_TEMPLATE_NAME` | Yes for sending | Exact name of the approved five-parameter template. |
-| `META_WHATSAPP_TEMPLATE_LANGUAGE` | Recommended | Exact approved language code; the implementation defaults to `ar` if omitted. |
-| `META_WHATSAPP_VERIFY_TOKEN` | Yes for webhook GET | Preferred name. A strong, randomly generated value chosen by you and entered in Meta's webhook setup. This is **not** the access token. The existing `WHATSAPP_VERIFY_TOKEN` name is also accepted as a compatibility alias. |
-| `META_WHATSAPP_APP_SECRET` | Yes for webhook POST | App Secret from Meta Developers → App settings → Basic. Used to verify `X-Hub-Signature-256`. |
-| `META_WHATSAPP_BUSINESS_ACCOUNT_ID` | Meta setup | WABA ID for the WhatsApp Business Account. The route does not need it to send or validate callbacks. |
-| `META_WHATSAPP_API_VERSION` | Optional | Graph API version; defaults to `v27.0`. Check Meta's [Graph API version changelog](https://developers.facebook.com/documentation/development/graph-api/changelog) before changing it. |
-| `DATABASE_URL` | Yes | Runtime connection. For Supabase/Vercel, use the transaction pooler (port `6543`) and add `pgbouncer=true&connection_limit=1` to avoid exhausting session connections during builds. |
-| `DIRECT_URL` | Yes for Prisma commands | Migration connection. Use Supabase's direct endpoint, or its session pooler (port `5432` if direct IPv6 is unavailable); do not use the transaction pooler. |
+### `orlina_order_reminder_v1` · both languages
 
-Use separate credentials and WhatsApp test numbers in Preview; do not copy production secrets into untrusted preview deployments.
+Clone the approved contract, including the examples and quick replies. Use header `ORLINA — Order Reminder` and replace the first paragraph after the English greeting with `Your ORLINA order is awaiting your confirmation.` Use header `أورلينا — تذكير بتأكيد الطلب` and replace the first paragraph after the Arabic greeting with `طلبك من أورلينا بانتظار تأكيدك.` Submit both variants as Utility. The existing confirmation template can also serve as the reminder if no separate name is selected.
 
-The local `.env` currently overrides the API version to `v21.0`. Meta's version table lists that version through January 21, 2027; for a new long-lived deployment, set Vercel's `META_WHATSAPP_API_VERSION` to `v27.0` or another version currently supported by Meta.
+Meta prices delivered messages according to category, recipient market and any applicable free window or allowance. The dashboard counts messages Meta classified as billable where pricing metadata is available. Use the account's rate card and billing data for monetary totals. [Meta WhatsApp platform pricing](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing)
 
-## Meta webhook setup
+## Approved deployment checklist
 
-1. Deploy the application and apply the Prisma migration below.
-2. In Meta Developers, open the app connected to the WhatsApp Business Account, then **WhatsApp → Configuration → Webhooks**.
-3. Set the Callback URL to `https://orlina-store.vercel.app/api/webhooks/whatsapp` if `orlina-store.vercel.app` is the production domain assigned to this Vercel project. If Vercel shows another production domain, use that domain with the same `/api/webhooks/whatsapp` path. The current checked-out environment only has a localhost site URL, so the production domain cannot be verified from this workspace.
-4. Set Verify Token to the exact `META_WHATSAPP_VERIFY_TOKEN` value configured in Vercel, or `WHATSAPP_VERIFY_TOKEN` if retaining the existing name. Meta sends that value as `hub.verify_token`; the route compares it independently of the access token.
-5. Complete Meta's verification challenge. The route returns the challenge only when `hub.mode=subscribe` and the verify token match.
-6. Subscribe the app to the WhatsApp Business Account's `messages` webhook field. It includes incoming messages and outgoing message status changes.
-7. Copy the App Secret from **App settings → Basic** to `META_WHATSAPP_APP_SECRET`, then redeploy. POST events are rejected unless their raw-body signature matches.
-8. Configure the approved order template and the variables described above.
+- Verify the staged artifact, the intended PostgreSQL database, and the migration baseline. Review `prisma/migrations/20261209120000_whatsapp_order_actions/migration.sql` and the runtime PostgreSQL role's access to the RLS-enabled tables. Take the usual backup. [ORLINA database upgrades](./database-upgrades.md) · [Supabase row-level security](https://supabase.com/docs/guides/database/postgres/row-level-security)
+- Apply the migration through the established release process only after explicit approval. Point `DATABASE_URL` and `DIRECT_URL` at the intended database and use `npx prisma migrate deploy --schema prisma/schema.prisma` after checking the existing migration history. The migration adds columns, indexes and the outbox table, and preserves existing rows.
+- Deploy the paired private backend and Pages assets using the project runbook. Configure the scheduler secret as an approved runtime setting. Keep the preview environment read-only and disconnected from production WhatsApp and customer data. On Vercel, an approved scheduler may call `GET /api/internal/whatsapp/jobs` with `Authorization: Bearer <CRON_SECRET>`. Vercel Hobby's daily cadence is too coarse for hourly reminders, so keep production scheduling on the Cloudflare backend unless an equivalent schedule is already available. [ORLINA Cloudflare deployment](./DEPLOYMENT_GUIDE.md) · [Vercel Cron usage and pricing](https://vercel.com/docs/cron-jobs/usage-and-pricing)
+- Use the verified sender secrets with the interactive release. A secrets-only version created from the previous production Worker still runs its legacy sender. Check the Messaging Account's `health_status` and the Arabic template's approval before enabling live sends. [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/) · [Meta WhatsApp Business Account](https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/)
+- Use the test sender or an approved team-controlled number to check a consented order, a delivered/read callback, both buttons on separate orders, stock restoration, a prepaid refund-review notification, and the next scheduled retry or reminder. Confirm the production callback and account pairing before switching on automatic customer messages. Start with automatic cancellation off.
+- Review the scheduler run history, WhatsApp activity and unknown/failed jobs after enabling. Reconcile ambiguous sends with Meta delivery history before any operational decision to send again.
 
-Webhook callback path: `/api/webhooks/whatsapp`.
+## Rollback
 
-## Database and deployment
-
-The migration adds per-order send state and an idempotent webhook event table. Apply it against the target database before deploying code that uses the new Prisma models:
-
-```powershell
-npx prisma migrate deploy --schema prisma\schema.prisma
-```
-
-For an existing database that has not yet been baselined, first follow
-[the database baseline instructions](./database-upgrades.md). Do not run
-`migrate deploy` against a non-empty database with no Prisma migration history.
-
-Vercel's normal build runs Prisma Client generation and therefore needs both `DATABASE_URL` and `DIRECT_URL`. Add/update the environment variables in Vercel, apply the migration to the same database used by that deployment, then deploy the branch. Do not point Preview at Production when applying the migration.
-
-## Verification checklist
-
-1. **Webhook GET:** In Meta, run the webhook verification. Confirm it receives HTTP 200 and the exact challenge when the verify token matches; confirm a wrong token is rejected.
-2. **Webhook POST:** Send a signed sample event through Meta's test tool. Confirm HTTP 200. An unsigned or modified-body request must receive HTTP 401.
-3. **API connection:** Confirm a server-side test message request succeeds using the configured phone number ID and token. Never paste the token into browser code or client-side tools.
-4. **Approved template:** Use a recipient allowed by the WhatsApp test/production account and verify the configured template language and five placeholders.
-5. **Test order:** Place a valid test order using an available product and complete checkout successfully.
-6. **Single confirmation:** Confirm exactly one send for the order; replay the same checkout idempotency key and verify it does not send another message.
-7. **Failures and duplicates:** Test an expired token, invalid recipient/template, a rate limit, a network timeout, duplicate signed POST events, and delayed `sent`/`delivered`/`read` status events. Checkout must still succeed if WhatsApp fails; inspect the `WhatsAppOrderConfirmation` row for delivery outcome and message ID.
-
-Meta credentials, template approval, the production Vercel domain, deployment, and delivery to a real recipient must be verified in the corresponding accounts; they cannot be established from the local source tree alone.
+1. Disable WhatsApp in ORLINA settings to stop accepting customer button actions and claiming new sends. Leave active orders available for manual review and confirm that no in-flight sends remain.
+2. Roll back the paired Pages and backend artifacts if a code rollback is necessary. Use an artifact with the previous unconsented WhatsApp sender disabled. Preserve the existing Meta configuration and credentials, and coordinate any webhook destination change separately.
+3. Retain the additive migration, message history, audit information and inventory changes. Verify order and checkout operations on the rollback build. Reconcile cancelled orders or pending transfers individually through the existing administrative workflow.

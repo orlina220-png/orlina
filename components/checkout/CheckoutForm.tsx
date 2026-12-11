@@ -21,7 +21,6 @@ import {
   CreditCard,
   Banknote,
   Smartphone,
-  UploadCloud,
   CloudUpload,
   CheckCircle2,
   AlertCircle,
@@ -37,7 +36,6 @@ import {
   Loader2,
   ChevronLeft,
   ChevronRight,
-  Zap,
 } from 'lucide-react';
 import { ShippingGovernorateSelect, ShippingDeliveryCard, getDeliveryTime } from './ShippingGovernorateSelect';
 import { requiresShippingPrepayment } from '@/lib/shipping-prepayment';
@@ -65,6 +63,7 @@ function formatBytes(bytes?: number): string {
 interface CheckoutFormProps {
   governorates: Governorate[];
   settings?: Record<string, string>;
+  whatsAppEnabled?: boolean;
 }
 
 const subscribeToHydration = () => () => {};
@@ -86,7 +85,7 @@ export function CheckoutSecureLabel() {
   return <span dir={isRtl ? 'rtl' : 'ltr'}>{isRtl ? 'دفع آمن' : 'Secure checkout'}</span>;
 }
 
-export function CheckoutForm({ governorates, settings = {} }: CheckoutFormProps) {
+export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = false }: CheckoutFormProps) {
   const router = useRouter();
   const { items, subtotal, baseSubtotal, lineSubtotals, clearCart, isPricing, pricingError, refreshPricing } = useCart();
   const { t, isRtl } = useLocale();
@@ -104,6 +103,7 @@ export function CheckoutForm({ governorates, settings = {} }: CheckoutFormProps)
   const [transferFromName, setTransferFromName] = useState('');
   const [transferFromAccount, setTransferFromAccount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'COD' | 'INSTAPAY' | 'WALLET'>('COD');
+  const [whatsAppConsent, setWhatsAppConsent] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const isMounted = useSyncExternalStore(subscribeToHydration, isClient, isServer);
   const [activeCheckoutStep, setActiveCheckoutStep] = useState(1);
@@ -345,12 +345,13 @@ export function CheckoutForm({ governorates, settings = {} }: CheckoutFormProps)
       const res = await fetch('/api/orders/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...payload, idempotencyKey: checkoutAttempt.current.key }),
+        body: JSON.stringify({ ...payload, idempotencyKey: checkoutAttempt.current.key,
+          ...(whatsAppEnabled && { whatsAppConsent, preferredLanguage: isRtl ? 'ar' : 'en' }) }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        if (data.code === 'PRICE_CHANGED') refreshPricing();
+        if (data.code === 'PRICE_CHANGED' || data.code === 'OUT_OF_STOCK') refreshPricing();
         // The store switched this governorate to "delivery fee upfront" after the page loaded:
         // reload the shipping settings so the transfer and receipt fields appear.
         if (data.code === 'SHIPPING_PREPAYMENT_REQUIRED') router.refresh();
@@ -1298,6 +1299,14 @@ export function CheckoutForm({ governorates, settings = {} }: CheckoutFormProps)
               <span>{formError}</span>
             </div>
           )}
+
+          {whatsAppEnabled && <label className="flex items-start gap-3 rounded-xl border border-[#E9D9DE] p-3.5 text-xs leading-relaxed text-[#532735]">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[#532735]" checked={whatsAppConsent}
+              onChange={event => setWhatsAppConsent(event.target.checked)} />
+            <span>{isRtl
+              ? 'أوافق على أن ترسل لي أورلينا رسالة تأكيد هذا الطلب وتذكيراته عبر واتساب إلى رقم هاتفي الأساسي. يمكنني إيقاف الرسائل بالرد بكلمة STOP.'
+              : 'I agree to receive this order’s confirmation and reminders from ORLINA on WhatsApp at my primary phone number. I can opt out by replying STOP.'}</span>
+          </label>}
 
           {/* Submit Button */}
           <button

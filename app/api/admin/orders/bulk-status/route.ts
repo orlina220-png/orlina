@@ -6,6 +6,7 @@ import { requireAdminSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { autoConfirmDepositOnOrderConfirmation, orderStockDeltas, ORDER_STATUSES, restockedStockDeltas } from '@/lib/order-editor';
 import { releasesStock } from '@/lib/order-stock-status';
+import { guardShippingTransition, syncAdminOrderConfirmation, WhatsAppOrderError } from '@/lib/whatsapp-orders';
 
 const requestSchema = z.object({
   orderIds: z.array(z.string().min(1)).min(1).max(100),
@@ -34,11 +35,11 @@ export async function POST(request: NextRequest) {
     await prisma.$transaction(async (tx) => {
       const orders = await tx.order.findMany({
         where: { id: { in: orderIds } },
-        include: { items: true, payment: true },
+        include: { items: true, payment: true, whatsAppConfirmation: true },
       });
       const orderMap = new Map(orders.map((o) => [o.id, o]));
 
-      for (const id of orderIds) {
+      for (const id of [...orderIds].sort()) {
         const order = orderMap.get(id);
         if (!order) throw new BulkStatusError('One of the selected orders no longer exists.', 404);
         const autoConfirmation = autoConfirmDepositOnOrderConfirmation({
@@ -59,6 +60,10 @@ export async function POST(request: NextRequest) {
           // Cancelled, returned and refunded orders no longer hold their pieces (see order-stock-status).
           const wasReleased = releasesStock(order.orderStatus);
           const willRelease = releasesStock(orderStatus);
+          await guardShippingTransition(tx, order, orderStatus);
+          if (wasReleased && !willRelease && ['WHATSAPP', 'EXPIRATION'].includes(order.whatsAppConfirmation?.responseSource ?? '')) {
+            throw new BulkStatusError(`Review and reactivate order ${order.orderNumber} individually.`, 409);
+          }
           if (wasReleased && !willRelease) {
             const variants = await tx.productColorVariant.findMany({
               where: { id: { in: [...new Set(order.items.map((item) => item.colorVariantId))] } },
@@ -102,12 +107,7 @@ export async function POST(request: NextRequest) {
               },
             });
           }
-          if (orderStatus === 'CANCELLED' && order.orderStatus !== 'CANCELLED') {
-            await tx.whatsAppOrderConfirmation.updateMany({
-              where: { orderId: id, status: 'PENDING' },
-              data: { status: 'CANCELLED' },
-            });
-          }
+          await syncAdminOrderConfirmation(tx, order, orderStatus);
         }
 
         await tx.order.update({
@@ -173,7 +173,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, updatedCount: orderIds.length, orderIds, orderStatus, restockCancelledItems: releasesStock(orderStatus) ? restockCancelledItems ?? true : false });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to update selected orders.';
-    const status = error instanceof BulkStatusError ? error.status : message.startsWith('UNAUTHORIZED') ? 401 : error instanceof SyntaxError ? 400 : 500;
+    const status = error instanceof BulkStatusError ? error.status : error instanceof WhatsAppOrderError ? 409 : message.startsWith('UNAUTHORIZED') ? 401 : error instanceof SyntaxError ? 400 : 500;
     if (status === 500) console.error('Bulk order status update failed:', error);
     return NextResponse.json({ error: status === 500 ? 'Could not update selected orders. Please try again.' : message }, { status });
   }

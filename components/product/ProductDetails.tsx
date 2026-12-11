@@ -12,15 +12,11 @@ import {
   Tag,
   Heart,
   Share2,
-  ShieldCheck,
   ChevronRight,
-  RotateCcw,
 } from 'lucide-react';
 import { useLocale } from '@/lib/locale-context';
 import { useCart } from '@/lib/cart-context';
 import { formatEgp } from '@/lib/money';
-import { useReturnsPolicy } from '@/lib/returns-policy-context';
-import { useShippingPolicy } from '@/lib/shipping-policy-context';
 import { useWishlist } from '@/lib/wishlist-context';
 import { getProductPrice, getQuantityOfferSubtotal } from '@/lib/product-pricing';
 import { isVideoMediaUrl } from '@/lib/media';
@@ -55,8 +51,6 @@ export function ProductDetails({
   const { isRtl, t } = useLocale();
   const { addItem } = useCart();
   const { hasProduct, toggleProduct } = useWishlist();
-  const returnsCopy = useReturnsPolicy();
-  const shippingCopy = useShippingPolicy();
 
   const [previousColorId, setPreviousColorId] = useState(selectedColorId);
   const [quantity, setQuantity] = useState(1);

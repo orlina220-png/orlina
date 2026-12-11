@@ -49,7 +49,7 @@ export function WhatsAppFloat() {
   const message = encodeURIComponent(
     isRtl
       ? 'مرحباً، أود الاستفسار عن الحقائب والتوصيل.'
-      : 'Hello ORLINO Boutique, I would like to inquire about your handbags and delivery.'
+      : 'Hello ORLINA Store, I would like to inquire about your handbags and delivery.'
   );
 
   return (

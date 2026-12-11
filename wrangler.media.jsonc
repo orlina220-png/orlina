@@ -1,0 +1,15 @@
+{
+  // Read-only media Worker for the private R2 bucket. Free plan, no custom domain:
+  // https://orlina-media.orlina-luxury-store.workers.dev/catalog/<hash>/<width>.webp
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "orlina-media",
+  "main": "cloudflare/media-worker.mjs",
+  "account_id": "8f519e3f1a09dbf6803b96cf3e47fcdd",
+  "compatibility_date": "2026-12-03",
+  "workers_dev": true,
+  "preview_urls": false,
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "orlina-media" }],
+  // Workers Caching: cache HITs are answered by Cloudflare's tiered cache without running the
+  // Worker or reading R2. Keys are content-addressed, so the cache can survive new versions.
+  "cache": { "enabled": true, "cross_version_cache": true }
+}

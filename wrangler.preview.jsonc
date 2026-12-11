@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "orlina-preview",
+  "account_id": "8f519e3f1a09dbf6803b96cf3e47fcdd",
+  "main": "cloudflare-worker.mjs",
+  "compatibility_date": "2026-12-03",
+  "compatibility_flags": ["nodejs_compat", "nodejs_compat_populate_process_env", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "vars": {
+    "ORLINA_CLOUDFLARE": "1",
+    "ORLINA_READ_ONLY": "1"
+  },
+  "keep_vars": true,
+  "upload_source_maps": false,
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "logs": { "invocation_logs": false },
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+  },
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "22001", "simple": { "limit": 5, "period": 60 } },
+    { "name": "WRITE_LIMIT", "namespace_id": "22002", "simple": { "limit": 15, "period": 60 } }
+  ]
+}

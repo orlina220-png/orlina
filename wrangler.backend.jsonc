@@ -1,0 +1,57 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Backend for orlina-store.pages.dev. It has no public URL: only the Pages project reaches it,
+  // through a service binding. `--env preview` deploys the same build as a read-only copy for
+  // Pages preview deployments, so preview HTML and preview static chunks always match.
+  "name": "orlina-backend",
+  "account_id": "8f519e3f1a09dbf6803b96cf3e47fcdd",
+  "main": "cloudflare-worker.mjs",
+  "compatibility_date": "2026-12-03",
+  "compatibility_flags": ["nodejs_compat", "nodejs_compat_populate_process_env", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "r2_buckets": [{ "binding": "CATALOG_MEDIA", "bucket_name": "orlina-media" }],
+  "images": { "binding": "CATALOG_IMAGES" },
+  "vars": {
+    "ORLINA_CLOUDFLARE": "1",
+    "ORLINA_PAGES_PRODUCTION": "1",
+    "NEXT_PUBLIC_SITE_URL": "https://orlina-store.pages.dev",
+    "MEDIA_UPLOAD_PROVIDER": "r2",
+    "MEDIA_PUBLIC_BASE_URL": "https://orlina-media.orlina-luxury-store.workers.dev"
+  },
+  "keep_vars": true,
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "upload_source_maps": false,
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
+  "durable_objects": {
+    "bindings": [{ "name": "STOREFRONT_RUNTIME", "class_name": "StorefrontRuntime" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["StorefrontRuntime"] }],
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "22011", "simple": { "limit": 5, "period": 60 } },
+    { "name": "WRITE_LIMIT", "namespace_id": "22012", "simple": { "limit": 15, "period": 60 } },
+    { "name": "TRACK_LIMIT", "namespace_id": "22013", "simple": { "limit": 15, "period": 60 } },
+    { "name": "WHATSAPP_WEBHOOK_LIMIT", "namespace_id": "22014", "simple": { "limit": 240, "period": 60 } }
+  ],
+  "env": {
+    "preview": {
+      "name": "orlina-backend-preview",
+      "triggers": { "crons": [] },
+      "vars": {
+        "ORLINA_CLOUDFLARE": "1",
+        "ORLINA_PAGES_PRODUCTION": "1",
+        "ORLINA_READ_ONLY": "1",
+        "NEXT_PUBLIC_SITE_URL": "https://orlina-store.pages.dev"
+      },
+      "durable_objects": {
+        "bindings": [{ "name": "STOREFRONT_RUNTIME", "class_name": "StorefrontRuntime" }]
+      },
+      "ratelimits": [
+        { "name": "AUTH_LIMIT", "namespace_id": "22021", "simple": { "limit": 5, "period": 60 } },
+        { "name": "WRITE_LIMIT", "namespace_id": "22022", "simple": { "limit": 15, "period": 60 } },
+        { "name": "TRACK_LIMIT", "namespace_id": "22023", "simple": { "limit": 15, "period": 60 } }
+      ]
+    }
+  }
+}

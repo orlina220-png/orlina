@@ -88,3 +88,27 @@ npm run prisma:upgrade:product-cost
 ```
 
 The upgrade creates an empty table and is safe to rerun.
+
+## Customer restrictions (blacklist)
+
+The admin **Customer blacklist** page and the checkout, payment-proof and
+site-access checks need three new tables (`CustomerRestriction`,
+`CustomerRestrictionIdentifier`, `CustomerRestrictionEvent`) and two nullable
+columns, `Order.clientDeviceHash` and `Order.clientIpHash`. The IP address is
+stored only as a keyed hash; the raw address is not retained. With `DATABASE_URL`
+set to the intended environment, run:
+
+```sh
+npm run prisma:upgrade:customer-restrictions
+```
+
+The upgrade only creates empty tables, indexes and foreign keys, adds nullable
+columns, and enables row level security on the new tables (the app connects as
+the table owner, so this only closes the Supabase Data API path). It changes no
+existing rows and is safe to rerun. If you have already run this upgrade, run it
+again to add the new IP-hash column. Until it runs, checkout keeps working
+exactly as before and the blacklist page explains that the upgrade is pending.
+
+To undo it, run the statements in
+`prisma/migrations/20261207120000_add_customer_restrictions/down.sql`; this
+deletes every restriction and its history.

@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { connection } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { HomeClient } from '@/components/home/HomeClient';
 import { isVideoMediaUrl } from '@/lib/media';
@@ -40,6 +41,7 @@ const homeProductSelect = {
 } satisfies Prisma.ProductSelect;
 
 async function HomePage() {
+  if (process.env.ORLINA_PAGES_PRODUCTION === '1') await connection();
   const [slides, newArrivals, bestSellers, rawSaleProducts, rawCategories] = await prisma.$transaction([
     prisma.heroSlide.findMany({
       where: { isActive: true },
@@ -79,6 +81,9 @@ async function HomePage() {
       },
       select: homeProductSelect,
       orderBy: { updatedAt: 'desc' },
+      // Only 8 are shown. A bounded candidate list keeps memory flat as the catalogue grows; the
+      // filter below drops only mispriced candidates, so 48 leaves ample room.
+      take: 48,
     }),
     prisma.category.findMany({
       where: {

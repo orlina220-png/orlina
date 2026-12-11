@@ -9,7 +9,7 @@
  * Only real data is used: items without a real product photo or without a price are left out
  * rather than filled with placeholders. Archived and unpublished products never reach this builder.
  */
-import { isVideoMediaUrl } from '@/lib/media';
+import { isVideoMediaUrl, shareImageUrl } from '@/lib/media';
 import { getProductPrice } from '@/lib/product-pricing';
 import { META_CURRENCY } from './meta-config';
 
@@ -89,7 +89,7 @@ export function buildMetaCatalogItems(
   for (const product of products) {
     const photos = product.images
       .filter((image) => !isVideoMediaUrl(image.url))
-      .map((image) => ({ ...image, absolute: absoluteMediaUrl(image.url, options.siteOrigin) }))
+      .map((image) => ({ ...image, absolute: absoluteMediaUrl(shareImageUrl(image.url), options.siteOrigin) }))
       .filter((image): image is typeof image & { absolute: string } => Boolean(image.absolute));
     const shared = photos.filter((image) => !image.colorVariantId);
     const main = photos.find((image) => image.isMain);

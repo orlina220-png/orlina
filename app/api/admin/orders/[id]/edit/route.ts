@@ -7,6 +7,7 @@ import type { Prisma } from '@prisma/client';
 import { autoConfirmDepositOnOrderConfirmation, orderEditSchema, orderStockDeltas, orderTotals, restockedStockDeltas } from '@/lib/order-editor';
 import { roundEgp } from '@/lib/money';
 import { releasesStock } from '@/lib/order-stock-status';
+import { guardShippingTransition, syncAdminOrderConfirmation, WhatsAppOrderError } from '@/lib/whatsapp-orders';
 
 class EditError extends Error {
   constructor(message: string, public status = 400) { super(message); }
@@ -21,12 +22,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const body = parsed.data;
     const stockChangedVariantIds = new Set<string>();
     const saved = await prisma.$transaction(async tx => {
-      const order = await tx.order.findUnique({ where: { id }, include: { items: true, payment: true } });
+      const order = await tx.order.findUnique({ where: { id }, include: { items: true, payment: true, whatsAppConfirmation: true } });
       if (!order) throw new EditError('Order not found.', 404);
       if (body.expectedUpdatedAt && body.expectedUpdatedAt !== order.updatedAt.toISOString()) throw new EditError('This order has changed. Reload the page before saving your edits.', 409);
       const claim = await tx.order.updateMany({ where: { id, updatedAt: order.updatedAt }, data: { updatedAt: new Date(Math.max(Date.now(), order.updatedAt.getTime() + 1)) } });
       if (!claim.count) throw new EditError('This order has changed. Reload and try again.', 409);
       const status = body.orderStatus ?? order.orderStatus;
+      await guardShippingTransition(tx, order, status);
       const lines = body.items ?? order.items;
       // Cancelled, returned and refunded orders no longer hold their pieces (see order-stock-status).
       const wasReleased = releasesStock(order.orderStatus);
@@ -128,6 +130,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       if (body.customerName !== undefined) scalarUpdates.customerName = body.customerName;
       if (body.primaryPhone !== undefined) scalarUpdates.primaryPhone = body.primaryPhone;
       if (body.secondaryPhone !== undefined) scalarUpdates.secondaryPhone = body.secondaryPhone;
+      if (body.email !== undefined) scalarUpdates.email = body.email;
       if (body.city !== undefined) scalarUpdates.city = body.city;
       if (body.streetAddress !== undefined) scalarUpdates.streetAddress = body.streetAddress;
       if (body.buildingDetails !== undefined) scalarUpdates.buildingDetails = body.buildingDetails;
@@ -144,12 +147,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           },
         });
       }
-      if (status === 'CANCELLED' && order.orderStatus !== 'CANCELLED') {
-        await tx.whatsAppOrderConfirmation.updateMany({
-          where: { orderId: id, status: 'PENDING' },
-          data: { status: 'CANCELLED' },
-        });
-      }
+      const changedMessageDetails = Object.entries(scalarUpdates).some(([key, value]) =>
+        ['customerName', 'primaryPhone', 'city', 'streetAddress', 'buildingDetails'].includes(key) && value !== Reflect.get(order, key))
+        || Boolean(area) || totals.finalTotal !== order.finalTotal || Boolean(body.items && (
+          ids.length !== order.items.length || lines.some(line => !order.items.some(item => item.id === line.id
+            && item.colorVariantId === line.colorVariantId && item.quantity === line.quantity))
+        ));
+      await syncAdminOrderConfirmation(tx, order, status, changedMessageDetails);
       await tx.order.update({ where: { id }, data: {
         ...scalarUpdates, ...totals, shippingFee, discountTotal, verifiedDeposit, paymentStatus, orderStatus: status,
         requiredDeposit,
@@ -182,6 +186,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const updated = await tx.order.findUniqueOrThrow({ where: { id }, include: { items: true, payment: { include: { proof: true } } } });
       const before = { ...order };
       delete (before as Record<string, unknown>).payment;
+      delete (before as Record<string, unknown>).whatsAppConfirmation;
       const after = { ...updated };
       delete (after as Record<string, unknown>).payment;
       await tx.adminAuditLog.create({ data: { adminEmail: session.email, action: 'ORDER_EDITED', entityType: 'Order', entityId: id, detailsJson: JSON.stringify({ orderNumber: order.orderNumber, before, after }) } });
@@ -194,7 +199,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ success: true, order: saved });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to update order.';
-    const status = error instanceof EditError ? error.status : message.startsWith('UNAUTHORIZED') ? 401 : error instanceof SyntaxError ? 400 : 500;
+    const status = error instanceof EditError ? error.status : error instanceof WhatsAppOrderError ? 409 : message.startsWith('UNAUTHORIZED') ? 401 : error instanceof SyntaxError ? 400 : 500;
     if (status === 500) console.error('Order edit error:', error);
     return NextResponse.json({ error: status === 500 ? 'Could not save the order. Please try again.' : message }, { status });
   }

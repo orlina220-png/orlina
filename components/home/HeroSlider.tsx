@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from '@/components/ui/IntentLink';
-import { ArrowRight, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useLocale } from '@/lib/locale-context';
 import { isVideoMediaUrl } from '@/lib/media';
 import { DEFAULT_HERO_SLIDES, type SlideData } from '@/lib/hero-slides';

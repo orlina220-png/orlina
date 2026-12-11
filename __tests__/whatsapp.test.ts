@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatEgyptianPhoneForMeta, buildOrderWhatsAppText, sendMetaWhatsAppOrderConfirmation } from '@/lib/whatsapp';
+import { formatEgyptianPhoneForMeta, buildOrderWhatsAppText } from '@/lib/whatsapp';
 
 describe('Meta WhatsApp Cloud API Integration', () => {
   it('correctly normalizes Egyptian phone numbers into E.164 format', () => {
@@ -95,21 +95,4 @@ describe('Meta WhatsApp Cloud API Integration', () => {
     expect(text).not.toContain('Transfer Screenshot Received For');
   });
 
-  it('handles missing credentials gracefully without throwing an error', async () => {
-    const res = await sendMetaWhatsAppOrderConfirmation({
-      orderNumber: 'ORL-999',
-      customerName: 'Test Customer',
-      primaryPhone: '01271188308',
-      paymentMethod: 'COD',
-      subtotal: 500,
-      shippingFee: 50,
-      finalTotal: 550,
-      remainingDue: 550,
-      trackingToken: 'test-token',
-      items: [],
-    });
-
-    expect(res.success).toBe(false);
-    expect(res.error).toBeDefined();
-  });
 });
