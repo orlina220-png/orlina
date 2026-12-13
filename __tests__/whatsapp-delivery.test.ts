@@ -38,6 +38,7 @@ import { prisma } from '@/lib/prisma';
 import { dispatchWhatsAppOrderConfirmation, prepareDueWhatsAppOrders } from '@/lib/whatsapp-delivery';
 import { getWhatsAppSettings, HOUR, WHATSAPP_SETTINGS_KEY } from '@/lib/whatsapp-settings';
 import { getWhatsAppSummary } from '@/lib/whatsapp-admin';
+import { WHATSAPP_CHECKOUT_SUBMIT_CONSENT } from '@/lib/whatsapp';
 
 const origin = 'https://orlina.example';
 const secret = 'synthetic-whatsapp-secret';
@@ -142,7 +143,8 @@ describe.skipIf(!qa.url)('WhatsApp order workflow with PostgreSQL and signed web
     const saved = await settingsAction(request('/api/admin/whatsapp/settings', { action: 'save', settings }));
     expect(saved.status).toBe(200);
 
-    const order = await place({ preferredLanguage: 'en' });
+    const order = await place({ preferredLanguage: 'en', whatsAppConsent: WHATSAPP_CHECKOUT_SUBMIT_CONSENT });
+    expect(order.whatsAppConfirmation?.consentVersion).toBe(WHATSAPP_CHECKOUT_SUBMIT_CONSENT);
     const sent = await send(order.id);
     expect(sent.body.template).toMatchObject({ name, language: { code: 'ar' } });
     await incoming({ messages: [button(sent, 'confirm')] });

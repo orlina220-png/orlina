@@ -1,4 +1,6 @@
 'use client';
+
+import { WHATSAPP_CHECKOUT_SUBMIT_CONSENT } from '@/lib/whatsapp';
 import { useReturnsPolicy } from '@/lib/returns-policy-context';
 
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -103,7 +105,6 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
   const [transferFromName, setTransferFromName] = useState('');
   const [transferFromAccount, setTransferFromAccount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'COD' | 'INSTAPAY' | 'WALLET'>('COD');
-  const [whatsAppConsent, setWhatsAppConsent] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const isMounted = useSyncExternalStore(subscribeToHydration, isClient, isServer);
   const [activeCheckoutStep, setActiveCheckoutStep] = useState(1);
@@ -346,7 +347,7 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...payload, idempotencyKey: checkoutAttempt.current.key,
-          ...(whatsAppEnabled && { whatsAppConsent, preferredLanguage: isRtl ? 'ar' : 'en' }) }),
+          ...(whatsAppEnabled && { whatsAppConsent: WHATSAPP_CHECKOUT_SUBMIT_CONSENT, preferredLanguage: isRtl ? 'ar' : 'en' }) }),
       });
 
       const data = await res.json();
@@ -1300,17 +1301,16 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
             </div>
           )}
 
-          {whatsAppEnabled && <label className="flex items-start gap-3 rounded-xl border border-[#E9D9DE] p-3.5 text-xs leading-relaxed text-[#532735]">
-            <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[#532735]" checked={whatsAppConsent}
-              onChange={event => setWhatsAppConsent(event.target.checked)} />
-            <span>{isRtl
-              ? 'أوافق على أن ترسل لي أورلينا رسالة تأكيد هذا الطلب وتذكيراته عبر واتساب إلى رقم هاتفي الأساسي. يمكنني إيقاف الرسائل بالرد بكلمة STOP.'
-              : 'I agree to receive this order’s confirmation and reminders from ORLINA on WhatsApp at my primary phone number. I can opt out by replying STOP.'}</span>
-          </label>}
+          {whatsAppEnabled && <p id="checkout-whatsapp-notice" className="text-xs leading-relaxed text-[#532735]">
+            {isRtl
+              ? 'بإتمام الطلب، توافق على استقبال تأكيد هذا الطلب وتذكيراته من أورلينا على واتساب على رقمك الأساسي. لإيقاف الرسائل، رد بكلمة STOP.'
+              : 'By placing your order, you agree to receive its confirmation and reminders from ORLINA on WhatsApp at your primary number. Reply STOP to opt out.'}
+          </p>}
 
           {/* Submit Button */}
           <button
             type="submit"
+            aria-describedby={whatsAppEnabled ? 'checkout-whatsapp-notice' : undefined}
             disabled={items.length === 0 || isSubmitting || isPricing || Boolean(pricingError) || isUploadingProof || (requiresUpfrontTransfer && !proofUploadToken)}
             className={`w-full py-4 rounded-full font-semibold text-sm flex items-center justify-center gap-2 shadow-boutique-hover transition-all ${
               items.length === 0 || isSubmitting || isPricing || Boolean(pricingError) || isUploadingProof || (requiresUpfrontTransfer && !proofUploadToken)
@@ -1318,8 +1318,10 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
                 : 'bg-[#532735] text-[#FCF7F8] hover:bg-[#A56A78] hover:text-[#532735]'
             }`}
           >
-            <Lock className="w-4 h-4" />
-            <span>{isSubmitting ? t.checkout.submitting : t.checkout.submitOrder}</span>
+            <Lock className="w-4 h-4 shrink-0" />
+            <span>{isSubmitting ? t.checkout.submitting : whatsAppEnabled
+              ? (isRtl ? 'إتمام الطلب واستلام التأكيد على واتساب' : 'Place order & get WhatsApp confirmation')
+              : t.checkout.submitOrder}</span>
           </button>
 
           <div className="flex items-center justify-center gap-2 text-[11px] text-gray-500 pt-2">

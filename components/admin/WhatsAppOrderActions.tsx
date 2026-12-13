@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useConfirm } from '@/components/ui/LuxuryConfirmModal';
 
@@ -8,13 +8,14 @@ const actions = { RESEND: 'Resend WhatsApp confirmation', REMINDER: 'Send remind
 type Action = keyof typeof actions;
 
 export function WhatsAppOrderActions({ id, updatedAt, resendUnavailable, canRemind, canConfirm, canCancel, chat }: {
-  id: string; updatedAt: string; resendUnavailable: string; canRemind: boolean; canConfirm: boolean; canCancel: boolean; chat: string;
+  id: string; updatedAt: string; resendUnavailable: string; canRemind?: boolean; canConfirm?: boolean; canCancel?: boolean; chat?: string;
 }) {
   const [working, setWorking] = useState<Action | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const router = useRouter();
   const { confirm } = useConfirm();
+  const unavailableId = useId();
   const canRun = { RESEND: !resendUnavailable, REMINDER: canRemind, CONFIRM: canConfirm, CANCEL: canCancel };
 
   async function run(action: Action) {
@@ -40,13 +41,13 @@ export function WhatsAppOrderActions({ id, updatedAt, resendUnavailable, canRemi
 
   return <>
     <div className="whatsapp-actions">
-      {(Object.keys(actions) as Action[]).map(action => <button type="button" className={action === 'RESEND' ? 'whatsapp-secondary whatsapp-resend' : 'whatsapp-secondary'} key={action}
+      {(Object.keys(actions) as Action[]).filter(action => canRun[action] !== undefined).map(action => <button type="button" className={action === 'RESEND' ? 'whatsapp-secondary whatsapp-resend' : 'whatsapp-secondary'} key={action}
         disabled={Boolean(working) || !canRun[action]}
-        aria-describedby={action === 'RESEND' && resendUnavailable ? 'whatsapp-resend-unavailable' : undefined}
+        aria-describedby={action === 'RESEND' && resendUnavailable ? unavailableId : undefined}
         onClick={() => void run(action)}>{action === working ? 'Working…' : actions[action]}</button>)}
       {chat && <a className="whatsapp-secondary" href={`https://wa.me/${chat}`} target="_blank" rel="noopener noreferrer">Open WhatsApp chat</a>}
     </div>
-    {resendUnavailable && <p id="whatsapp-resend-unavailable" className="whatsapp-feedback">{resendUnavailable}</p>}
+    {resendUnavailable && <p id={unavailableId} className="whatsapp-feedback">{resendUnavailable}</p>}
     {status && <p role="status" className="whatsapp-feedback">{status}</p>}
     {error && <p role="alert" className="whatsapp-feedback whatsapp-error">{error}</p>}
   </>;

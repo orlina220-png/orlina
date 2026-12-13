@@ -10,6 +10,8 @@ import { isValidEgyptianPhone, normalizeEgyptianPhone } from '@/lib/phone';
 import { createNextOrderNumber } from '@/lib/order-number';
 import { cartItemsSchema, CartQuoteError, quoteCart } from '@/lib/cart-quote';
 import { dispatchWhatsAppOrderConfirmation, startWhatsAppConfirmation } from '@/lib/whatsapp-delivery';
+import { WHATSAPP_CHECKOUT_SUBMIT_CONSENT } from '@/lib/whatsapp';
+import { CONSENT_VERSION } from '@/lib/whatsapp-settings';
 import { sendAdminOrderPush } from '@/lib/admin-push';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
 import { revalidateStorefrontStock } from '@/lib/catalog-cache';
@@ -322,7 +324,9 @@ async function createOrder(req: NextRequest) {
         },
       });
 
-      const whatsAppQueued = whatsAppConsent === true && await startWhatsAppConfirmation(tx, order.id, normalizedPrimary, preferredLanguage);
+      const consentVersion = whatsAppConsent === WHATSAPP_CHECKOUT_SUBMIT_CONSENT ? WHATSAPP_CHECKOUT_SUBMIT_CONSENT
+        : whatsAppConsent === true ? CONSENT_VERSION : null;
+      const whatsAppQueued = Boolean(consentVersion && await startWhatsAppConfirmation(tx, order.id, normalizedPrimary, preferredLanguage, consentVersion));
 
       // E. Create Payment record
       const payment = await tx.payment.create({

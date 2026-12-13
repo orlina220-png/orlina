@@ -520,6 +520,9 @@
 .order-summary-call:hover { background: #174cdb; }
 .order-summary-chat { background: #20ca64; }
 .order-summary-chat:hover { background: #12b655; }
+.order-summary-resend .whatsapp-actions { margin-top: 8px; }
+.order-summary-resend .whatsapp-resend { width: 100%; border-radius: 14px; }
+.order-summary-resend .whatsapp-feedback { margin-top: 5px; font-size: 11px; }
 .order-summary-view { min-height: 43px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #d0d6e1; border-radius: 14px; background: #fff; color: #172033; font-size: 10px; font-weight: 700; margin-top: 8px; transition: background .2s; }
 .order-summary-view:hover { background: #f1f4f9; }
 .order-summary-card a:focus-visible, .order-summary-card input:focus-visible, .order-summary-card select:focus-visible { outline: 2px solid #a56a78; outline-offset: 3px; }

@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CheckoutForm } from '@/components/checkout/CheckoutForm';
 import { DICTIONARY } from '@/lib/i18n';
+import { WHATSAPP_CHECKOUT_SUBMIT_CONSENT } from '@/lib/whatsapp';
 
 const mocks = vi.hoisted(() => ({
   locale: 'en' as 'en' | 'ar', push: vi.fn(), clearCart: vi.fn(), fetch: vi.fn(),
@@ -32,7 +33,8 @@ const settings = {
 let root: Root;
 let container: HTMLDivElement;
 const submitButton = () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-const render = () => act(() => root.render(<CheckoutForm governorates={governorates} settings={settings} />));
+const render = (whatsAppEnabled = false) => act(() =>
+  root.render(<CheckoutForm governorates={governorates} settings={settings} whatsAppEnabled={whatsAppEnabled} />));
 
 async function upload() {
   const input = container.querySelector<HTMLInputElement>('#proofUpload')!;
@@ -162,14 +164,20 @@ describe('checkout payment requirements', () => {
     expect(balanceRow.parentElement!.textContent).toContain('٠ ج.م');
   });
 
-  it('allows COD submission without proof or sender details', async () => {
+  it.each([false, true])('submits COD with the WhatsApp checkout option enabled: %s', async whatsAppEnabled => {
     mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ orderNumber: 'ORL-1', trackingToken: 'track-1' }) });
-    render();
+    render(whatsAppEnabled);
+    if (whatsAppEnabled) {
+      expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+      expect(submitButton().textContent).toBe('Place order & get WhatsApp confirmation');
+      expect(submitButton().getAttribute('aria-describedby')).toBe('checkout-whatsapp-notice');
+    }
     fillCustomer();
     await act(async () => { container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     expect(mocks.fetch).toHaveBeenCalledOnce();
     expect(mocks.fetch.mock.calls[0][0]).toBe('/api/orders/create');
     const body = JSON.parse(mocks.fetch.mock.calls[0][1].body);
+    expect(body.whatsAppConsent).toBe(whatsAppEnabled ? WHATSAPP_CHECKOUT_SUBMIT_CONSENT : undefined);
     expect(body).toMatchObject({ paymentMethod: 'COD', expectedSubtotal: 500 });
     expect(body).not.toHaveProperty('proofUploadToken');
     expect(body).not.toHaveProperty('transferFromName');

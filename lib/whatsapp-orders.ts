@@ -14,6 +14,9 @@ export async function lockWhatsAppOrder(tx: DbTransaction, orderId: string) {
 }
 
 type ConfirmationOrder = Order & { whatsAppConfirmation: WhatsAppOrderConfirmation | null };
+type WhatsAppRecipientOrder = Pick<Order, 'orderStatus' | 'primaryPhone'> & {
+  whatsAppConfirmation: Pick<WhatsAppOrderConfirmation, 'consentAt' | 'consentRevokedAt' | 'consentPhone' | 'responseStatus'> | null;
+};
 
 export function hasUpfrontPayment(order: Pick<Order, 'paymentMethod' | 'requiredDeposit' | 'verifiedDeposit'>) {
   return order.paymentMethod !== 'COD' || order.requiredDeposit > 0 || order.verifiedDeposit > 0;
@@ -23,7 +26,7 @@ function paymentReady(order: Order) {
   return !hasUpfrontPayment(order) || (order.paymentStatus === 'VERIFIED' && order.verifiedDeposit >= order.requiredDeposit);
 }
 
-export function hasWhatsAppConsent(order: ConfirmationOrder) {
+export function hasWhatsAppConsent(order: WhatsAppRecipientOrder) {
   const confirmation = order.whatsAppConfirmation;
   return Boolean(confirmation?.consentAt && !confirmation.consentRevokedAt && confirmation.consentPhone
     && confirmation.consentPhone === whatsAppE164(order.primaryPhone));
@@ -35,9 +38,16 @@ export function acceptsCustomerDecision(order: ConfirmationOrder, now: Date) {
     && order.orderStatus === 'PENDING' && hasWhatsAppConsent(order);
 }
 
-export function canResendWhatsAppConfirmation(order: ConfirmationOrder) {
+export function canResendWhatsAppConfirmation(order: WhatsAppRecipientOrder) {
   const status = order.whatsAppConfirmation?.responseStatus;
   return order.orderStatus === 'PENDING' && (status === 'PENDING' || status === 'EXPIRED') && hasWhatsAppConsent(order);
+}
+
+export function whatsappResendUnavailable(order: WhatsAppRecipientOrder, enabled: boolean) {
+  if (!hasWhatsAppConsent(order)) return 'No active WhatsApp consent for this number.';
+  if (!enabled) return 'WhatsApp messaging is disabled.';
+  if (!canResendWhatsAppConfirmation(order)) return 'Available for pending orders awaiting confirmation.';
+  return '';
 }
 
 /** Existing edit and bulk routes call this after claiming the order revision. */

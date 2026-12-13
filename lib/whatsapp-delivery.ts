@@ -2,7 +2,7 @@ import type { WhatsAppMessage, WhatsAppOrderConfirmation } from '@prisma/client'
 import { prisma, type DbTransaction } from '@/lib/prisma';
 import { isWhatsAppConfigured, orderTemplate, sendWhatsAppMessage, whatsAppConfig, whatsAppE164 } from '@/lib/whatsapp-meta';
 import { acceptsCustomerDecision, applyWhatsAppOrderDecision, hasUpfrontPayment, hasWhatsAppConsent, lockWhatsAppOrder } from '@/lib/whatsapp-orders';
-import { CONSENT_VERSION, getWhatsAppSettings, HOUR, templateFor, type WhatsAppSettings } from '@/lib/whatsapp-settings';
+import { getWhatsAppSettings, HOUR, templateFor, type WhatsAppSettings } from '@/lib/whatsapp-settings';
 
 const MAX_ATTEMPTS = 5;
 const ACK_WINDOW = 24 * HOUR - 5 * 60_000;
@@ -16,13 +16,13 @@ export async function queueOrderTemplate(tx: DbTransaction, confirmation: WhatsA
   } });
 }
 
-export async function startWhatsAppConfirmation(tx: DbTransaction, orderId: string, phone: string, preferredLanguage: unknown) {
+export async function startWhatsAppConfirmation(tx: DbTransaction, orderId: string, phone: string, preferredLanguage: unknown, consentVersion: string) {
   const settings = await getWhatsAppSettings(tx);
   const consentPhone = whatsAppE164(phone);
   if (!settings.enabled || !consentPhone) return false;
   const now = new Date();
   const confirmation = await tx.whatsAppOrderConfirmation.create({ data: {
-    orderId, status: 'QUEUED', responseStatus: 'PENDING', consentPhone, consentAt: now, consentVersion: CONSENT_VERSION,
+    orderId, status: 'QUEUED', responseStatus: 'PENDING', consentPhone, consentAt: now, consentVersion,
     language: preferredLanguage === 'ar' ? 'ar' : preferredLanguage === 'en' ? 'en_US' : settings.defaultLanguage,
     expiresAt: new Date(now.getTime() + settings.expirationHours * HOUR),
   } });

@@ -55,6 +55,7 @@ export interface OrderData {
   verifiedDeposit: number;
   remainingDue: number;
   createdAt: string | Date;
+  whatsappResend?: { updatedAt: string; unavailable: string };
   items: OrderItemData[];
   payment?: {
     status: string;

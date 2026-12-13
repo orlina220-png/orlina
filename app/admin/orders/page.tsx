@@ -5,6 +5,8 @@ import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
 import { OrdersManagerClient } from '@/components/admin/OrdersManagerClient';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
+import { whatsappResendUnavailable } from '@/lib/whatsapp-orders';
+import { getWhatsAppSettings } from '@/lib/whatsapp-settings';
 
 interface Props {
   searchParams: Promise<{
@@ -82,6 +84,7 @@ async function AdminOrdersPage({ searchParams }: Props) {
     statusGroups,
     rawGovernorates,
     productsList,
+    whatsAppSettings,
   ] = await Promise.all([
     // Total count for current filter
     prisma.order.count({ where }),
@@ -90,6 +93,9 @@ async function AdminOrdersPage({ searchParams }: Props) {
     prisma.order.findMany({
       where,
       include: {
+        whatsAppConfirmation: {
+          select: { consentAt: true, consentRevokedAt: true, consentPhone: true, responseStatus: true },
+        },
         items: {
           include: {
             product: {
@@ -142,6 +148,7 @@ async function AdminOrdersPage({ searchParams }: Props) {
       },
       orderBy: { nameEn: 'asc' },
     }),
+    getWhatsAppSettings(),
   ]);
 
   // Build status count map
@@ -178,6 +185,7 @@ async function AdminOrdersPage({ searchParams }: Props) {
     verifiedDeposit: o.verifiedDeposit,
     remainingDue: o.remainingDue,
     createdAt: o.createdAt.toISOString(),
+    whatsappResend: { updatedAt: o.updatedAt.toISOString(), unavailable: whatsappResendUnavailable(o, whatsAppSettings.enabled) },
     items: o.items.map((it) => ({
       id: it.id,
       productNameEn: it.productNameEn,

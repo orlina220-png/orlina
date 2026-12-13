@@ -1,7 +1,7 @@
 import type { Order, WhatsAppMessage, WhatsAppOrderConfirmation } from '@prisma/client';
 import { whatsAppDate, whatsAppLabel } from '@/lib/whatsapp-admin';
 import { whatsAppE164 } from '@/lib/whatsapp-meta';
-import { acceptsCustomerDecision, canResendWhatsAppConfirmation, hasUpfrontPayment, hasWhatsAppConsent } from '@/lib/whatsapp-orders';
+import { acceptsCustomerDecision, hasUpfrontPayment, whatsappResendUnavailable } from '@/lib/whatsapp-orders';
 import { WhatsAppOrderActions } from '@/components/admin/WhatsAppOrderActions';
 import { WhatsAppRefresh } from '@/components/admin/WhatsAppRefresh';
 
@@ -15,9 +15,7 @@ export function WhatsAppOrderPanel({ order, confirmation, messages, enabled }: {
   const canConfirm = order.orderStatus === 'PENDING' && confirmation?.responseStatus !== 'CONFIRMED';
   const status = confirmation?.responseStatus || 'NOT_REQUESTED';
   const confirmationOrder = { ...order, whatsAppConfirmation: confirmation };
-  const resendUnavailable = !hasWhatsAppConsent(confirmationOrder) ? 'The customer needs active WhatsApp consent for this phone number.'
-    : !enabled ? 'WhatsApp messaging is disabled in settings.'
-      : !canResendWhatsAppConfirmation(confirmationOrder) ? 'Only pending orders awaiting a WhatsApp confirmation can be resent.' : '';
+  const resendUnavailable = whatsappResendUnavailable(confirmationOrder, enabled);
   const fields = [
     ['Confirmation', whatsAppLabel(status)], ['Message status', whatsAppLabel(latest?.status)],
     ['Customer response', whatsAppLabel(confirmation?.customerResponse)], ['Source', whatsAppLabel(confirmation?.responseSource)],

@@ -1,5 +1,7 @@
 import { formatEgp } from './money';
 
+export const WHATSAPP_CHECKOUT_SUBMIT_CONSENT = 'checkout-whatsapp-submit-v2';
+
 export interface WhatsAppOrderPayload {
   orderNumber: string;
   customerName: string;

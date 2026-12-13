@@ -8,6 +8,7 @@ import { formatEgp } from '@/lib/money';
 import { getOrderPaymentSummary } from '@/lib/order-payment-summary';
 import { productImagePosition } from '@/lib/product-image';
 import { OrderStatusSelect } from './OrderStatusSelect';
+import { WhatsAppOrderActions } from './WhatsAppOrderActions';
 
 interface OrderCardProps {
   order: OrderData;
@@ -79,6 +80,10 @@ export function OrderCard({ order, selected, updating, dateLabel, whatsAppHref, 
         <a href={`tel:${order.primaryPhone}`} className="order-summary-call" aria-label={`Call ${order.customerName}`}><Phone size={17} aria-hidden="true" />Call</a>
         <a href={whatsAppHref} target="_blank" rel="noopener noreferrer" className="order-summary-chat" aria-label={`Chat with ${order.customerName} on WhatsApp`}><MessageCircle size={17} aria-hidden="true" />Chat</a>
       </div>
+      {order.whatsappResend && <div className="order-summary-resend">
+        <WhatsAppOrderActions id={order.id} updatedAt={order.whatsappResend.updatedAt}
+          resendUnavailable={order.whatsappResend.unavailable} />
+      </div>}
       <Link href={`/admin/orders/${order.id}`} className="order-summary-view">View / Edit<ChevronRight size={16} aria-hidden="true" /></Link>
     </div>
   </article>;
