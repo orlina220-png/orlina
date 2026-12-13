@@ -116,9 +116,9 @@ async function dispatchJob(job: WhatsAppMessage, settings: WhatsAppSettings) {
   console.warn(JSON.stringify({ event: 'whatsapp_dispatch_outcome', jobId: job.id, status, code: result.code }));
 }
 
-export async function dispatchWhatsAppOrderConfirmation(orderId: string) {
+export async function dispatchWhatsAppOrderConfirmation(orderId: string, messageId?: string) {
   const job = await prisma.whatsAppMessage.findFirst({
-    where: { orderId, status: 'QUEUED', availableAt: { lte: new Date() } }, orderBy: { availableAt: 'asc' },
+    where: { orderId, ...(messageId && { id: messageId }), status: 'QUEUED', availableAt: { lte: new Date() } }, orderBy: { availableAt: 'asc' },
   });
   if (job) await dispatchJob(job, await getWhatsAppSettings());
 }

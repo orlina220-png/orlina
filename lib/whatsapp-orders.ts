@@ -35,6 +35,11 @@ export function acceptsCustomerDecision(order: ConfirmationOrder, now: Date) {
     && order.orderStatus === 'PENDING' && hasWhatsAppConsent(order);
 }
 
+export function canResendWhatsAppConfirmation(order: ConfirmationOrder) {
+  const status = order.whatsAppConfirmation?.responseStatus;
+  return order.orderStatus === 'PENDING' && (status === 'PENDING' || status === 'EXPIRED') && hasWhatsAppConsent(order);
+}
+
 /** Existing edit and bulk routes call this after claiming the order revision. */
 export async function guardShippingTransition(tx: DbTransaction, order: ConfirmationOrder, nextStatus: string) {
   if (!['SHIPPED', 'DELIVERED'].includes(nextStatus) || nextStatus === order.orderStatus) return;

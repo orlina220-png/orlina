@@ -251,6 +251,35 @@ describe.skipIf(!qa.url)('WhatsApp order workflow with PostgreSQL and signed web
     expect(await prisma.notification.count({ where: { orderId: order.id, type: 'WHATSAPP_REFUND_REVIEW' } })).toBe(1);
   });
 
+  it('resends an expired consented confirmation once and accepts replies only to the new revision', async () => {
+    const order = await place();
+    const older = await send(order.id);
+    const past = new Date(Date.now() - HOUR);
+    await prisma.whatsAppMessage.update({ where: { id: older.job.id }, data: { createdAt: past } });
+    await prisma.whatsAppOrderConfirmation.update({
+      where: { orderId: order.id },
+      data: { expiresAt: past, responseStatus: 'EXPIRED', responseSource: 'EXPIRATION' },
+    });
+    qa.after.length = 0;
+
+    const resend = () => orderAction(
+      request(`/api/admin/orders/${order.id}/whatsapp`, { action: 'RESEND', expectedUpdatedAt: order.updatedAt.toISOString() }),
+      { params: Promise.resolve({ id: order.id }) },
+    );
+    const responses = await Promise.all([resend(), resend()]);
+    expect(responses.map(response => response.status).sort()).toEqual([200, 409]);
+    expect(qa.after).toHaveLength(1);
+    await qa.after[0]();
+    expect(sender).toHaveBeenCalledTimes(2);
+    const body = JSON.parse(sender.mock.calls.at(-1)![1].body);
+    const fresh = await prisma.whatsAppMessage.findUniqueOrThrow({ where: { id: body.biz_opaque_callback_data } });
+    expect(fresh).toMatchObject({ kind: 'RESEND', revision: older.job.revision + 1, status: 'SENT' });
+    await incoming({ messages: [button(older, 'cancel')] });
+    expect((await state(order.id)).orderStatus).toBe('PENDING');
+    await incoming({ messages: [button({ job: fresh, body }, 'confirm')] });
+    expect((await state(order.id)).orderStatus).toBe('CONFIRMED');
+  });
+
   it('keeps an unverified transfer pending when the buyer confirms', async () => {
     const order = await place();
     await prisma.order.update({ where: { id: order.id }, data: { paymentMethod: 'WALLET', paymentStatus: 'PENDING', requiredDeposit: 130 } });

@@ -2276,6 +2276,8 @@
 .whatsapp-secondary { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; min-height: 44px; padding: .5rem .9rem; border: 1px solid #dcc3cc; border-radius: 999px; color: #532735; background: #fff; font-weight: 650; font-size: .82rem; text-align: center; }
 .whatsapp-secondary:hover:not(:disabled) { background: #fcf7f8; border-color: #a56a78; }
 .whatsapp-secondary:disabled { color: #806b74; background: #f6f2f3; cursor: not-allowed; }
+.whatsapp-resend:not(:disabled) { color: #fff; background: #532735; border-color: #532735; }
+.whatsapp-resend:hover:not(:disabled) { background: #713b4b; border-color: #713b4b; }
 .whatsapp-settings-grid, .whatsapp-order-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr)); gap: .85rem; margin: .9rem 0; }
 .whatsapp-settings-grid label { display: flex; flex-direction: column; gap: .35rem; font-size: .88rem; font-weight: 600; min-width: 0; }
 .whatsapp-settings-grid label.whatsapp-toggle { flex-direction: row; align-items: flex-start; }

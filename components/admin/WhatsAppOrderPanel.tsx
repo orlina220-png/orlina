@@ -1,7 +1,7 @@
 import type { Order, WhatsAppMessage, WhatsAppOrderConfirmation } from '@prisma/client';
 import { whatsAppDate, whatsAppLabel } from '@/lib/whatsapp-admin';
 import { whatsAppE164 } from '@/lib/whatsapp-meta';
-import { acceptsCustomerDecision, hasUpfrontPayment } from '@/lib/whatsapp-orders';
+import { acceptsCustomerDecision, canResendWhatsAppConfirmation, hasUpfrontPayment, hasWhatsAppConsent } from '@/lib/whatsapp-orders';
 import { WhatsAppOrderActions } from '@/components/admin/WhatsAppOrderActions';
 import { WhatsAppRefresh } from '@/components/admin/WhatsAppRefresh';
 
@@ -14,6 +14,10 @@ export function WhatsAppOrderPanel({ order, confirmation, messages, enabled }: {
   const canCancel = ['PENDING', 'CONFIRMED'].includes(order.orderStatus);
   const canConfirm = order.orderStatus === 'PENDING' && confirmation?.responseStatus !== 'CONFIRMED';
   const status = confirmation?.responseStatus || 'NOT_REQUESTED';
+  const confirmationOrder = { ...order, whatsAppConfirmation: confirmation };
+  const resendUnavailable = !hasWhatsAppConsent(confirmationOrder) ? 'The customer needs active WhatsApp consent for this phone number.'
+    : !enabled ? 'WhatsApp messaging is disabled in settings.'
+      : !canResendWhatsAppConfirmation(confirmationOrder) ? 'Only pending orders awaiting a WhatsApp confirmation can be resent.' : '';
   const fields = [
     ['Confirmation', whatsAppLabel(status)], ['Message status', whatsAppLabel(latest?.status)],
     ['Customer response', whatsAppLabel(confirmation?.customerResponse)], ['Source', whatsAppLabel(confirmation?.responseSource)],
@@ -30,7 +34,8 @@ export function WhatsAppOrderPanel({ order, confirmation, messages, enabled }: {
       {fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
     <WhatsAppOrderActions id={order.id} updatedAt={order.updatedAt.toISOString()} chat={whatsAppE164(order.primaryPhone).slice(1)}
-      canCancel={canCancel} canConfirm={canConfirm} canSend={enabled && acceptsCustomerDecision({ ...order, whatsAppConfirmation: confirmation }, new Date())} />
+      canCancel={canCancel} canConfirm={canConfirm} resendUnavailable={resendUnavailable}
+      canRemind={enabled && acceptsCustomerDecision(confirmationOrder, new Date())} />
     {latest?.lastError && <p className="whatsapp-feedback whatsapp-error">{latest.lastError}</p>}
     <details className="whatsapp-timeline" open={messages.length > 0}>
       <summary>Message history and delivery timeline</summary>
