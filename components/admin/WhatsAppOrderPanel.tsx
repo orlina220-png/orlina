@@ -21,7 +21,7 @@ export function WhatsAppOrderPanel({ order, confirmation, messages, enabled }: {
     ['Customer response', whatsAppLabel(confirmation?.customerResponse)], ['Source', whatsAppLabel(confirmation?.responseSource)],
     ['Confirmed', whatsAppDate(confirmation?.confirmedAt)], ['Cancelled', whatsAppDate(confirmation?.cancelledAt ?? order.cancelledAt)],
     ['Confirmation deadline', whatsAppDate(confirmation?.expiresAt)], ['Reminders queued', confirmation?.reminderCount ?? 0],
-    ['Consent', confirmation?.consentRevokedAt ? 'Withdrawn' : confirmation?.consentAt ? `Recorded ${whatsAppDate(confirmation.consentAt)}` : 'No opt-in recorded'],
+    ['WhatsApp permission', confirmation?.consentRevokedAt ? 'Withdrawn' : confirmation?.consentAt ? `Recorded ${whatsAppDate(confirmation.consentAt)}` : 'Not recorded for this order'],
   ];
 
   return <section className="whatsapp-card whatsapp-order-panel" aria-labelledby="order-whatsapp">

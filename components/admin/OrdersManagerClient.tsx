@@ -139,14 +139,6 @@ export function OrdersManagerClient({
     }
   };
 
-  // Helper to format Egyptian phone for WhatsApp
-  const getWhatsAppLink = (phone: string) => {
-    let clean = phone.replace(/[^0-9]/g, '');
-    if (clean.startsWith('0')) clean = clean.substring(1);
-    if (!clean.startsWith('20')) clean = `20${clean}`;
-    return `https://wa.me/${clean}`;
-  };
-
   // Helper to format date like screenshot: "27 Oct 2026 - 9:31 PM"
   const formatOrderDate = (dateVal: string | Date) => {
     const date = new Date(dateVal);
@@ -515,7 +507,6 @@ export function OrdersManagerClient({
           selected={selectedOrderIds.includes(order.id)}
           updating={updatingOrderId === order.id}
           dateLabel={formatOrderDate(order.createdAt)}
-          whatsAppHref={getWhatsAppLink(order.primaryPhone)}
           onSelect={() => toggleSelectOrder(order.id)}
           onStatusChange={status => handleQuickStatusChange(order.id, status)}
         />)}

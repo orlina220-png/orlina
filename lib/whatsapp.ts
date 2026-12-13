@@ -36,7 +36,7 @@ export interface WhatsAppOrderPayload {
  *      "00201271188308" -> "201271188308"
  */
 export function formatEgyptianPhoneForMeta(phone: string): string {
-  if (!phone) return '';
+  if (!phone || !/^\+?[\d\s().-]+$/.test(phone.trim())) return '';
   let digits = phone.replace(/[^0-9]/g, '');
 
   if (digits.startsWith('00')) {

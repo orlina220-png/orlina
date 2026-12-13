@@ -7,6 +7,7 @@ import type { OrderData } from './OrdersManagerClient';
 import { formatEgp } from '@/lib/money';
 import { getOrderPaymentSummary } from '@/lib/order-payment-summary';
 import { productImagePosition } from '@/lib/product-image';
+import { formatEgyptianPhoneForMeta } from '@/lib/whatsapp';
 import { OrderStatusSelect } from './OrderStatusSelect';
 import { WhatsAppOrderActions } from './WhatsAppOrderActions';
 
@@ -15,12 +16,12 @@ interface OrderCardProps {
   selected: boolean;
   updating: boolean;
   dateLabel: string;
-  whatsAppHref: string;
   onSelect: () => void;
   onStatusChange: (status: string) => void;
 }
 
-export function OrderCard({ order, selected, updating, dateLabel, whatsAppHref, onSelect, onStatusChange }: OrderCardProps) {
+export function OrderCard({ order, selected, updating, dateLabel, onSelect, onStatusChange }: OrderCardProps) {
+  const whatsAppNumber = formatEgyptianPhoneForMeta(order.primaryPhone);
   const picturedItem = order.items.find(item => item.productImage);
   const image = picturedItem?.productImage;
   const itemCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
@@ -78,7 +79,7 @@ export function OrderCard({ order, selected, updating, dateLabel, whatsAppHref, 
       </dl>
       <div className="order-summary-contact">
         <a href={`tel:${order.primaryPhone}`} className="order-summary-call" aria-label={`Call ${order.customerName}`}><Phone size={17} aria-hidden="true" />Call</a>
-        <a href={whatsAppHref} target="_blank" rel="noopener noreferrer" className="order-summary-chat" aria-label={`Chat with ${order.customerName} on WhatsApp`}><MessageCircle size={17} aria-hidden="true" />Chat</a>
+        {whatsAppNumber && <a href={`https://wa.me/${whatsAppNumber}`} target="_blank" rel="noopener noreferrer" className="order-summary-chat" aria-label={`Chat with ${order.customerName} on WhatsApp`}><MessageCircle size={17} aria-hidden="true" />Chat</a>}
       </div>
       {order.whatsappResend && <div className="order-summary-resend">
         <WhatsAppOrderActions id={order.id} updatedAt={order.whatsappResend.updatedAt}

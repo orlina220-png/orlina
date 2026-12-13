@@ -44,7 +44,10 @@ export function canResendWhatsAppConfirmation(order: WhatsAppRecipientOrder) {
 }
 
 export function whatsappResendUnavailable(order: WhatsAppRecipientOrder, enabled: boolean) {
-  if (!hasWhatsAppConsent(order)) return 'No active WhatsApp consent for this number.';
+  const confirmation = order.whatsAppConfirmation;
+  if (!confirmation?.consentAt || !confirmation.consentPhone) return 'WhatsApp permission was not recorded for this order.';
+  if (confirmation.consentRevokedAt) return 'The customer withdrew WhatsApp permission.';
+  if (!hasWhatsAppConsent(order)) return 'WhatsApp permission is for a different phone number.';
   if (!enabled) return 'WhatsApp messaging is disabled.';
   if (!canResendWhatsAppConfirmation(order)) return 'Available for pending orders awaiting confirmation.';
   return '';

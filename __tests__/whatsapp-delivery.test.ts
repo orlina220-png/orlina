@@ -38,6 +38,7 @@ import { prisma } from '@/lib/prisma';
 import { dispatchWhatsAppOrderConfirmation, prepareDueWhatsAppOrders } from '@/lib/whatsapp-delivery';
 import { getWhatsAppSettings, HOUR, WHATSAPP_SETTINGS_KEY } from '@/lib/whatsapp-settings';
 import { getWhatsAppSummary } from '@/lib/whatsapp-admin';
+import { whatsappResendUnavailable } from '@/lib/whatsapp-orders';
 import { WHATSAPP_CHECKOUT_SUBMIT_CONSENT } from '@/lib/whatsapp';
 
 const origin = 'https://orlina.example';
@@ -174,6 +175,7 @@ describe.skipIf(!qa.url)('WhatsApp order workflow with PostgreSQL and signed web
   it('does not send without explicit consent or while disabled, and a failed API attempt leaves checkout intact', async () => {
     const without = await place({ whatsAppConsent: 'true' });
     expect(without.whatsAppConfirmation).toBeNull();
+    expect(whatsappResendUnavailable(without, true)).toBe('WhatsApp permission was not recorded for this order.');
     await configure({ enabled: false });
     expect((await place()).whatsAppConfirmation).toBeNull();
     await configure();

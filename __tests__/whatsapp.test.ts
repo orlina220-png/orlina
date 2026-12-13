@@ -9,6 +9,7 @@ describe('Meta WhatsApp Cloud API Integration', () => {
     expect(formatEgyptianPhoneForMeta('01012345678')).toBe('201012345678');
     expect(formatEgyptianPhoneForMeta('01198765432')).toBe('201198765432');
     expect(formatEgyptianPhoneForMeta('01555555555')).toBe('201555555555');
+    expect(formatEgyptianPhoneForMeta('01012345678 ext 9')).toBe('');
   });
 
   it('builds a premium luxury English WhatsApp message with all order details', () => {

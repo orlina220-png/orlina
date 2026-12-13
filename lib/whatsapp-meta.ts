@@ -23,7 +23,6 @@ export function secretsEqual(left: string, right: string) {
 }
 
 export function whatsAppE164(value: string) {
-  if (!/^\+?[\d\s().-]+$/.test(value.trim())) return '';
   const digits = formatEgyptianPhoneForMeta(value);
   return digits ? '+' + digits : '';
 }
