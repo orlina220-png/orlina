@@ -7,6 +7,13 @@ const prefix = '/_next/static/';
 const validAsset = /^\/_next\/static\/(?:[\w.@+-]+\/)*[\w.@+-]+$/;
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
+export function pagesWorkerSource(entry, buildId) {
+  if (!entry.includes('__ORLINA_BUILD_ID__')) throw new Error('Pages source lost its build ID placeholder.');
+  // The single-file workerd entry takes exported handlers and classes.
+  return entry.replace(/^export const (RELEASE_STATE_PATH|BACKEND_BUILD_HEADER) /gm, 'const $1 ')
+    .replace('__ORLINA_BUILD_ID__', buildId);
+}
+
 export function inventory(root) {
   const staticDir = path.join(root, '_next/static');
   const files = {};

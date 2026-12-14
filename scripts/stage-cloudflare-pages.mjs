@@ -2,7 +2,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, re
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { findSensitiveFiles } from './check-deploy-safety.mjs';
-import { assetsFor, inventory, manifestName } from './pages-release-assets.mjs';
+import { assetsFor, inventory, manifestName, pagesWorkerSource } from './pages-release-assets.mjs';
 
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const assets = path.join(root, '.open-next', 'assets');
@@ -44,8 +44,7 @@ if (!/^[0-9a-f]{40}$/.test(source) || workerBuild !== 'export const buildId = ' 
   throw new Error('Pages and the Worker were not built together.');
 }
 const entry = readFileSync(path.join(root, 'cloudflare-pages.mjs'), 'utf8');
-if (!entry.includes('__ORLINA_BUILD_ID__')) throw new Error('cloudflare-pages.mjs lost its BUILD_ID placeholder.');
-writeFileSync(path.join(destination, '_worker.js'), entry.replace('__ORLINA_BUILD_ID__', buildId));
+writeFileSync(path.join(destination, '_worker.js'), pagesWorkerSource(entry, buildId));
 writeFileSync(path.join(destination, '_routes.json'), JSON.stringify({ version: 1, include: ['/*'], exclude }, null, 2));
 cpSync(path.join(root, 'cloudflare', 'pages', '_redirects'), path.join(destination, '_redirects'));
 const builds = [{ buildId, source, files: inventory(destination) }];
