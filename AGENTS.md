@@ -7,3 +7,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## ORLINA engineering requirements
+
+Read [the architecture and change checklist](docs/architecture.md) and its linked standards before modifying the store. They apply to every contributor and coding agent. Preserve this section and the generated Next.js guidance. Changes must pass the release gates, including the performance run. Never use production data or credentials for tests.

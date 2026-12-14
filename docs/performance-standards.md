@@ -1,0 +1,17 @@
+# Performance standards
+
+Prefer a server projection over a hydration request. Use React request memoization for repeated server reads, readPublicData only for tagged public data and IntentLink for selective prefetch. Defer nonessential UI, reserve image dimensions, load only visible media and inspect client bundle changes. Avoid global effects and hidden polling.
+
+A component owns its cancellable read, aborts on replacement or unmount and guards late results. Public GETs can compose readSignal with their owner and the 25 s Pages deadline. Coalesce identical concurrent reads only within the correct security scope. Debounce search and quotes, limit paging to one outstanding request, pause automatic paging on error or no progress and retain explicit retry. Quote only a visible cart or checkout. No background refetch loop on render or visibility restoration.
+
+Default retries are zero. For a newly justified transient read retry use an overall deadline, at most two retries, full jitter over exponentially increasing intervals, Retry-After and cancellation. No retry on authorization, validation or conflicts. Never replay an uncertain mutation without server-enforced idempotency. Do not change WhatsApp claim, delivery or retry semantics as part of generic networking work.
+
+## Reproduction and review
+
+Use Node from .node-version, a clean throwaway checkout without dotenv or Wrangler variables, and an isolated loopback PostgreSQL 18 server with pgcrypto available. The workflow in [.github](../.github/workflows/validate.yml) supplies example test-only URLs. Never use a production tunnel. Run npm ci, npm run lint, npx tsc --noEmit --incremental false, database integration tests with both isolated test URLs and npm run build:pages with a synthetic database. Clear build database variables. Set PERF_DATABASE_URL to the disposable server's /postgres maintenance database on 127.0.0.1. Run npm run perf. Keep ports 58770–58772 free. The runner creates and drops only random databases it owns, uses a temporary .dev.vars and retains local measurements in outputs/perf-*.
+
+Three independent workerd runs use fresh caches, generated identifiers, fixed catalog order, 1,160 products, 4,100 colors, 5,290 media references and 27 delivery areas. No production records. Adapter calls exclude connection and transaction-control commands. The TCP meter counts every server frame, including local authentication. HTTP sizes are decoded bodies. The six repeat GETs must hit and transfer zero database bytes. SQL bypass, committed invalidation, order replay, eight concurrent checkouts and forced socket loss must recover.
+
+The [reference](../scripts/performance-baseline.json) and [gate](../scripts/check-performance.mjs) compare each operation's median. No extra queries, lost warm hits or extra scripted requests. Allow one connection of drift at both operation and journey level, 5% byte variation with floors of 768 PostgreSQL bytes on nonzero reads and 128 HTTP bytes. These are review tolerances for a local handshake, markup and build variance. Times are advisory. Scripted HTTP counts do not measure React effects. Keep client tests for hydration and rerender behavior. Inspect browser requests with the flows in [monitoring](monitoring-runbook.md).
+
+A regression must be fixed or justified in the same review with three before and after runs, scenario, business benefit, absolute and normalized cost, privacy review and rollback. Update only affected limits, and never accept a failing run by silently regenerating the reference.
