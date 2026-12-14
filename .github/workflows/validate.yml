@@ -2,6 +2,7 @@ name: Validate ORLINA
 
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -11,6 +12,18 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: orlina-ci-fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -21,7 +34,15 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npx tsc --noEmit --incremental false
+      - run: npx prisma db push --skip-generate
+        env:
+          DATABASE_URL: postgresql://postgres:orlina-ci-fixture@127.0.0.1:5432/orlina_whatsapp_ci
+          DIRECT_URL: postgresql://postgres:orlina-ci-fixture@127.0.0.1:5432/orlina_whatsapp_ci
       - run: npm test
         env:
           AUTH_SECRET: orlina-ci-test-fixture-only-at-least-32-characters
+          DATABASE_URL: postgresql://postgres:orlina-ci-fixture@127.0.0.1:5432/orlina_ci_guard
+          DIRECT_URL: postgresql://postgres:orlina-ci-fixture@127.0.0.1:5432/orlina_ci_guard
+          WHATSAPP_TEST_DATABASE_URL: postgresql://postgres:orlina-ci-fixture@127.0.0.1:5432/orlina_whatsapp_ci
+          TEST_DATABASE_URL: postgresql://postgres:orlina-ci-fixture@127.0.0.1:5432/orlina_order_ci
       - run: npm audit --omit=dev --audit-level=high

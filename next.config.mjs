@@ -2,6 +2,7 @@
 const nextConfig = {
   reactStrictMode: true,
   ...(process.env.ORLINA_CLOUDFLARE === '1' && {
+    ...(process.env.ORLINA_BUILD_ID && { generateBuildId: () => process.env.ORLINA_BUILD_ID }),
     serverExternalPackages: ['@prisma/client', '.prisma/client'],
     outputFileTracingIncludes: {
       '/*': ['./node_modules/pg-cloudflare/dist/index.js'],

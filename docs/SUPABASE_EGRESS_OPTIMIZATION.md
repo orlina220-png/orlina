@@ -114,10 +114,7 @@ The controlled local read-only run used one cold request and nine identical repe
 
 ## Deployment and rollback
 
-1. Review the branch diff against `origin/cloudflare-production` and preserve the current Pages deployment ID and backend version. The observed production backend version is `35077ba2-64bc-463b-94c2-a86d8263a700`. Verify it again immediately before any release.
-2. Build paired artifacts with `npm run build:pages` and run the deployment artifact safety checks. Preview both the frontend and Worker against a read-only deployment. Run the isolated local commerce smoke test for writes, authorization, restriction enforcement, order tracking, and proof access.
-3. After explicit production approval, follow the repository’s paired release procedure for the private backend and the production Pages project. Verify asset build IDs match and check cache MISS/HIT, checkout, admin sign-in, restrictions, R2 access and background WhatsApp job behavior. Review the next complete daily egress bar before attributing a reduction to the release. [ORLINA deployment guide](./DEPLOYMENT_GUIDE.md)
-4. For rollback, restore the recorded preceding backend version and matching Pages deployment together. A Pages rollback alone can retain HTML that references a different set of chunks. Verify the pair and private smoke checks. There is no database migration or data change to reverse. Existing R2 objects and backups remain intact. [Workers rollback documentation](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) · [Pages rollbacks](https://developers.cloudflare.com/pages/configuration/rollbacks/)
+Use the current Pages-first release and rollback instructions. The command records production versions, retains the previous hashed assets on Pages, and verifies the public assets before switching the Worker. After cutover, a rollback restores the Worker while keeping both sets of assets on Pages. No production database migration is involved. Review the first complete daily egress bar before attributing a reduction to the release. [ORLINA deployment guide](./DEPLOYMENT_GUIDE.md)
 
 ## Modified files
 

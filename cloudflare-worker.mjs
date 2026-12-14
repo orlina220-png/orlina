@@ -1,9 +1,10 @@
 import next from './.open-next/worker.js';
+import { buildId } from './.open-next/cloudflare/orlina-build.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { runWithCloudflareDatabase } from './cloudflare/database-context.mjs';
 import { createPublicCache, PUBLIC_CACHE_INVALIDATION } from './cloudflare/public-cache.mjs';
 import { measureResponse, sampleRequest } from './cloudflare/performance.mjs';
-import pages from './cloudflare-pages.mjs';
+import pages, { BACKEND_BUILD_HEADER, RELEASE_STATE_PATH } from './cloudflare-pages.mjs';
 
 const publicPost = '/api/cart/quote';
 const wishlistPost = '/api/wishlist/products';
@@ -15,6 +16,10 @@ const STOREFRONT_SHARDS = 4;
 const runtimeNames = Array.from({ length: STOREFRONT_SHARDS }, (_, index) => `storefront-${index}`);
 const ownsOrigin = /^\/api\/(?:admin(?:\/|$)|orders\/create$|proof\/upload$)/;
 const readOnlyCache = createPublicCache();
+
+function cacheState(runtime) {
+  return runtime.get(runtime.idFromName('storefront-cache-state'), { locationHint: 'weur' });
+}
 
 function storefrontRuntime(pathname) {
   if (pathname === '/shop' || pathname === '/api/shop/products') return runtimeNames[0];
@@ -32,11 +37,20 @@ export class StorefrontRuntime extends DurableObject {
     this.catalog.invalidate(tags);
   }
 
+  async publicRevision() {
+    return await this.ctx.storage.get('publicRevision') ?? 'initial';
+  }
+
+  async advancePublicRevision() {
+    await this.ctx.storage.put('publicRevision', crypto.randomUUID());
+  }
+
   async fetch(request) {
     const invalidations = new Set();
     const metrics = sampleRequest(request, this.env);
     const response = await runWithCloudflareDatabase(() => next.fetch(request, this.env, this.ctx), this.catalog, invalidations, metrics);
     const result = measureResponse(new Response(response.body, response), metrics);
+    result.headers.set(BACKEND_BUILD_HEADER, buildId);
     result.headers.delete(PUBLIC_CACHE_INVALIDATION);
     if (invalidations.size) result.headers.set(PUBLIC_CACHE_INVALIDATION, JSON.stringify([...invalidations]));
     return result;
@@ -63,6 +77,10 @@ const worker = {
       return new Response('Bad request', { status: 400 });
     }
     const read = request.method === 'GET' || request.method === 'HEAD';
+    if (read && pathname === RELEASE_STATE_PATH) {
+      const revision = env.STOREFRONT_RUNTIME ? await cacheState(env.STOREFRONT_RUNTIME).publicRevision() : 'initial';
+      return Response.json({ buildId, revision }, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
 
     if (env.ORLINA_READ_ONLY === '1') {
       const previewRoute = read && (previewPages.has(pathname) || previewApi.has(pathname) || /^\/product\/[^/]+$/.test(pathname));
@@ -119,7 +137,9 @@ const worker = {
             const metrics = sampleRequest(request, env);
             const response = await runWithCloudflareDatabase(() => next.fetch(request, env, context),
               env.ORLINA_READ_ONLY === '1' ? readOnlyCache : undefined, new Set(), metrics);
-            return measureResponse(response, metrics);
+            const result = new Response(response.body, response);
+            result.headers.set(BACKEND_BUILD_HEADER, buildId);
+            return measureResponse(result, metrics);
           })();
     } catch (error) {
       // Never report success we cannot confirm. Checkout retries reuse their idempotency key, so
@@ -137,6 +157,12 @@ const worker = {
         runtime.get(runtime.idFromName(name), { locationHint: 'weur' }).invalidateCatalog(tags),
       ));
       if (updates.some((result) => result.status === 'rejected')) console.error('[backend] public cache invalidation incomplete');
+      // Publish the new edge key after invalidating the database projections in all shards.
+      try {
+        await cacheState(runtime).advancePublicRevision();
+      } catch {
+        console.error('[backend] could not update public cache revision');
+      }
     }
     const privateResponse = privateRoute.test(pathname);
     if (!privateResponse && env.ORLINA_READ_ONLY !== '1') return response;
@@ -157,7 +183,7 @@ const entrypoint = {
     // The standalone read-only Worker can exercise the same edge adapter as Pages.
     if (env.ORLINA_READ_ONLY === '1' && env.ORLINA_PREVIEW_BUILD_ID) {
       return pages.fetch(request, {
-        ORLINA_PAGES_PREVIEW: '1', ORLINA_PREVIEW_BUILD_ID: env.ORLINA_PREVIEW_BUILD_ID,
+        ORLINA_PAGES_PREVIEW: '1', ORLINA_PREVIEW_BUILD_ID: buildId,
         ORLINA_BACKEND: { fetch: nextRequest => worker.fetch(nextRequest, env, context) },
       }, context);
     }

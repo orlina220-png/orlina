@@ -9,6 +9,7 @@
     "build:pages": "npm run build:pages:backend && npm run build:pages:assets",
     "build:pages:backend": "node scripts/build-cloudflare.mjs --production-backend && node scripts/check-deploy-safety.mjs --cloudflare-artifact",
     "build:pages:assets": "node scripts/stage-cloudflare-pages.mjs",
+    "deploy:pages": "node scripts/deploy-pages-production.mjs",
     "preview:cloudflare": "wrangler dev --config wrangler.preview.jsonc",
     "check:cloudflare": "node scripts/check-deploy-safety.mjs --cloudflare-artifact && wrangler deploy --config wrangler.preview.jsonc --dry-run",
     "deploy:cloudflare": "node scripts/check-deploy-safety.mjs --cloudflare-artifact && wrangler deploy --config wrangler.preview.jsonc",
@@ -50,6 +51,10 @@
     "@prisma/config": {
       "deepmerge-ts": "8.0.2",
       "effect": "3.22.6"
+    },
+    "exceljs": {
+      "unzipper": "0.12.5",
+      "glob": "15.0.3"
     },
     "cross-spawn": "7.1.2",
     "uuid": "^11.1.1",

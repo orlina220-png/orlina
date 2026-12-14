@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import pages from '../cloudflare-pages.mjs';
+import pages, { BACKEND_BUILD_HEADER, RELEASE_STATE_PATH } from '../cloudflare-pages.mjs';
 import { createPublicCache } from '../cloudflare/public-cache.mjs';
 
 type Handler = (request: Request) => Promise<Response> | Response;
 
 function setup(handler: Handler) {
+  const buildId = 'test-build';
+  const state = { buildId, revision: 'initial', renderBuild: buildId };
   const store = new Map<string, Response>();
   const pending: Promise<unknown>[] = [];
   vi.stubGlobal('caches', {
@@ -13,15 +15,25 @@ function setup(handler: Handler) {
       put: async (request: Request, response: Response) => { store.set(request.url, response.clone()); },
     },
   });
-  const backend = vi.fn(async (request: Request) => handler(request));
-  const env = { ORLINA_BACKEND: { fetch: backend } };
+  const backend = vi.fn(async (request: Request) => {
+    const original = await handler(request);
+    const response = new Response(original.body, original);
+    response.headers.set(BACKEND_BUILD_HEADER, state.renderBuild);
+    return response;
+  });
+  const env = {
+    ORLINA_PREVIEW_BUILD_ID: buildId,
+    ORLINA_BACKEND: { fetch: (request: Request) => new URL(request.url).pathname === RELEASE_STATE_PATH
+      ? Response.json({ buildId: state.buildId, revision: state.revision })
+      : backend(request) },
+  };
   const context = { waitUntil: (promise: Promise<unknown>) => pending.push(promise) };
   const call = async (path: string, init: RequestInit = {}) => {
     const response: Response = await pages.fetch(new Request(`https://orlina-store.pages.dev${path}`, init), env, context);
     await Promise.all(pending.splice(0));
     return response;
   };
-  return { backend, call, store };
+  return { backend, call, store, state };
 }
 
 const page = (body = 'page', headers: Record<string, string> = {}) => new Response(body, {
@@ -130,19 +142,42 @@ describe('Pages edge cache', () => {
     expect(store.size).toBe(0);
   });
 
-  it('invalidates the relevant Pages cache key on a backend mutation', async () => {
+  it('rotates the edge key after a mutation even on a different Pages isolate', async () => {
     let body = 'old';
-    const { backend, call } = setup(request => request.method === 'PUT'
+    const { backend, call, state } = setup(request => request.method === 'PUT'
       ? new Response('{}', { headers: { 'X-Orlina-Public-Invalidation': '["product:updated"]' } })
       : page(body));
     await call('/product/updated');
     await call('/product/other');
     body = 'new';
     const mutation = await call('/api/admin/products/1', { method: 'PUT' });
+    state.revision = 'after-mutation';
     expect(mutation.headers.has('X-Orlina-Public-Invalidation')).toBe(false);
     expect(await (await call('/product/updated')).text()).toBe('new');
-    expect(await (await call('/product/other')).text()).toBe('old');
-    expect(backend).toHaveBeenCalledTimes(4);
+    expect(await (await call('/product/other')).text()).toBe('new');
+    expect(backend).toHaveBeenCalledTimes(5);
+  });
+
+  it('does not serve or populate cached HTML when Pages and the backend switch versions', async () => {
+    let body = 'new';
+    const { call, state, store, backend } = setup(() => page(body));
+    expect((await call('/')).headers.get('X-Orlina-Edge-Cache')).toBe('MISS');
+    state.buildId = 'prior-build';
+    state.renderBuild = 'prior-build';
+    body = 'prior';
+    expect(await (await call('/')).text()).toBe('prior');
+    expect(backend).toHaveBeenCalledTimes(2);
+    state.buildId = 'test-build';
+    expect((await call('/shop')).headers.get('X-Orlina-Edge-Cache')).toBe('BYPASS');
+    expect(store.size).toBe(1);
+  });
+
+  it('keeps personalized Vary responses and old Next router requests out of cache', async () => {
+    const { call, store } = setup(() => page('personal', { Vary: 'Cookie' }));
+    expect((await call('/')).headers.get('X-Orlina-Edge-Cache')).toBe('BYPASS');
+    expect((await call('/', { headers: { 'x-deployment-id': 'prior-build', RSC: '1' } }))
+      .headers.get('X-Orlina-Edge-Cache')).toBe(null);
+    expect(store.size).toBe(0);
   });
 
   it('shares one copy across ad-click and junk query strings but keeps real filters apart', async () => {

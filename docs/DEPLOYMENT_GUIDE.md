@@ -11,7 +11,7 @@ ORLINA uses Pages for static assets and an advanced-mode Pages Function for dyna
 | Cloudflare account / project | ORLINA / `orlina-store` |
 | Cloudflare hostname | `https://orlina-store.pages.dev` |
 | Git repository | `orlina220-png/orlina` |
-| Production branch | Use the project's approved release branch. This audit ran from `cloudflare-preview`. |
+| Production branch | `cloudflare-production` |
 | Framework preset | None |
 | Root directory | Leave blank (repository root) |
 | Build command | `npm run build:pages` |
@@ -21,7 +21,7 @@ ORLINA uses Pages for static assets and an advanced-mode Pages Function for dyna
 | Build cache | Settings → Build → Build cache → Enable |
 | Automatic Git deployments | Off for production and previews when releasing paired artifacts with Wrangler |
 
-Set `NEXT_PUBLIC_META_PIXEL_ID` to the approved Pixel ID at build time and keep `NEXT_PUBLIC_META_CONSENT_REQUIRED=true`. The build script sets `NEXT_PUBLIC_SITE_URL=https://orlina-store.pages.dev`. The Pages build can run without database or authentication credentials. The read-only Pages preview suppresses browser tracking. Cache restoration starts after the first successful build with caching enabled. Next.js 16.4.6 already writes its Turbopack cache to `.next/cache`.
+Use the approved production Meta Pixel ID and preserve the current consent setting. The build script sets `NEXT_PUBLIC_SITE_URL=https://orlina-store.pages.dev`. The Pages build can run without database or authentication credentials. The read-only Pages preview suppresses browser tracking. Next.js 16.4.6 writes its Turbopack cache to `.next/cache`.
 
 The root `wrangler.jsonc` owns the Pages runtime settings. The compatibility date is `2026-12-03`. Production binds `ORLINA_BACKEND` to `orlina-backend`. Preview binds it to `orlina-backend-preview` and sets `ORLINA_PAGES_PREVIEW=1`. Wrangler deploys the latter Worker from the `preview` environment in `wrangler.backend.jsonc`. The preview backend is read-only and should point to an isolated database. The separate Worker preview configuration is `wrangler.preview.jsonc`.
 
@@ -60,7 +60,18 @@ npx wrangler pages dev --config wrangler.jsonc --config wrangler.backend.jsonc -
 
 For local runtime verification, provide a disposable PostgreSQL database in the Wrangler development bindings, add `pgcrypto` under `extensions`, and use synthetic admin credentials and products. Run `node scripts/smoke-pages-commerce.mjs http://127.0.0.1:8788` with the same loopback `TEST_DATABASE_URL`. The test writes orders and inventory to the disposable database. The bundle can be compiled locally with `npx wrangler pages functions build --project-directory . --build-output-directory .pages-dist --outfile <temp-bundle-path>`.
 
-Cloudflare's Pages Git build publishes only `.pages-dist`. For an approved release, build once in a clean Linux checkout and preserve `.open-next` and `.pages-dist` together. Deploy the matching private backend before uploading Pages with Wrangler using the same release artifact and the intended Pages branch. Validate the preview pair first. Confirm the account has Pages Write and Workers Scripts Write for the intended operations. A Pages rollback by itself does not roll back the private Worker. Roll back the matching pair if both changed.
+### Pages-first production releases
+
+1. Push the release to a GitHub branch and wait for its validation workflow to pass. Build once from that clean commit with `npm run build:pages`. Preserve `.open-next` and `.pages-dist` together. The build gives Next, Pages, and the private Worker one deployment ID.
+2. Run `npm run deploy:pages -- <validated-release-branch>` with the existing Pages Write and Workers Scripts Write credentials. For saved Wrangler OAuth profiles, set `ORLINA_PAGES_PROFILE`, `ORLINA_WORKER_PROFILE`, and `ORLINA_PAGES_AUTH_FILE` to the existing Pages profile's credential file path. A scoped `CLOUDFLARE_API_TOKEN` with both permissions also works. For a preceding release without an inventory, pass its archived `.pages-dist` as a second argument. The script verifies its files against the immutable deployment URL returned by Cloudflare.
+3. The command acquires the GitHub production release lock, records the current versions in `outputs/production-<build-id>.json`, and retains the assets for the active build and up to one additional preceding build. Pages goes live with the asset union while the previous backend continues serving. The command verifies every asset on the production hostname by SHA-256 and runs storefront checks before switching the backend.
+4. After cutover, the command verifies matching deployment IDs, the live HTML's script and stylesheet URLs, pricing and access checks, and public cache MISS/HIT behavior. Only then does it fast-forward `cloudflare-production`. Cloudflare's production Git integration must remain set to manual deployments to avoid a duplicate release. GitHub Actions validates branches and pull requests. It does not deploy.
+
+The Next client reloads on a navigation build mismatch. Pages checks the active render build and catalog revision through the existing Worker and Durable Object namespace before reading the edge cache. The check makes no PostgreSQL queries. A failed state check or a Pages/Worker mismatch bypasses shared cache. Committed catalog, pricing, stock and policy changes advance the edge cache revision after clearing the backend projections. Cache hits reuse saved responses without running a Next render.
+
+If a release fails before Worker cutover, restore the recorded Pages deployment. After Worker cutover, restore the recorded Worker version and keep the asset-preserving Pages deployment. Pages skips the new build's cache while it serves the restored Worker, and open tabs can still fetch either build's hashed assets. Verify the active Worker version, the public release state at `/api/_orlina/cache-state`, and the public storefront. The release command handles these cases automatically. If the process is interrupted, use its release record to reconcile the live versions before clearing the GitHub lock tag `orlina-production-release-lock`. Clear the lock only after confirming no release is running.
+
+Record uncached Supabase egress from the organization Usage dashboard immediately after release and after each completed daily reporting window. Pass completed daily totals in order to `scripts/check-egress-budget.mjs`. The target is 35 MB/day and the warning threshold is 50 MB/day. Worker query and response counters describe application activity. The billing dashboard supplies the metered totals.
 
 ### Audit results · 2026-12-04
 

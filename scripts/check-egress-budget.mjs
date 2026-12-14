@@ -20,6 +20,9 @@ const status = thresholds.find(([percentThreshold]) => percent >= percentThresho
 console.log(`${status}. ${percent.toFixed(1)}% used. ${remainingMb.toFixed(0)} MB available until ${resetDate}.`);
 if (days) console.log(`Remaining budget averages ${(remainingMb / days).toFixed(1)} MB/day across ${days} calendar days.`);
 if (dailyMb.length) {
+  const latest = dailyMb.at(-1);
+  if (latest > 50) console.log('Daily warning. The latest completed day used ' + latest.toFixed(1) + ' MB against a 50 MB warning threshold.');
+  else if (latest > 35) console.log('The latest completed day used ' + latest.toFixed(1) + ' MB against a 35 MB target.');
   const average = dailyMb.reduce((sum, day) => sum + day, 0) / dailyMb.length;
   console.log(`${average.toFixed(1)} MB/day average across ${dailyMb.length} supplied daily totals.`);
   console.log(`At that pace: ${(average * 30 / 1000).toFixed(2)} GB per 30 days and ${(usedGb + average * days / 1000).toFixed(2)} GB by this reset.`);

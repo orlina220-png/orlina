@@ -6,6 +6,9 @@
 // Object or database work. Prices and stock are always re-checked by /api/cart/quote and
 // /api/orders/create, which are never cached.
 
+export const RELEASE_STATE_PATH = '/api/_orlina/cache-state';
+export const BACKEND_BUILD_HEADER = 'X-Orlina-Backend-Build';
+
 const EDGE_TTL_SECONDS = 60;
 const BACKEND_TIMEOUT_MS = 25000;
 // Replaced with the Next.js BUILD_ID when the Pages output is staged, so a deploy never serves
@@ -33,20 +36,13 @@ const trackingParam = /^(?:utm_.*|fbclid|gclid|gbraid|wbraid|msclkid|ttclid|igsh
 // Next.js renders a different payload for client navigations; these headers select it.
 const variantHeaders = ['rsc', 'next-router-state-tree', 'next-router-prefetch', 'next-router-segment-prefetch', 'next-url'];
 const inflight = new Map();
-const changes = new Map();
-
-function resourceTags(pathname) {
-  if (pathname === '/api/settings' || pathname === '/contact') return ['store-public-settings'];
-  if (pathname === '/api/offers') return ['store-public-offers'];
-  if (pathname === '/api/search' || pathname === '/sitemap.xml' || pathname === '/api/shop/products' || pathname === '/shop') return ['store-catalog'];
-  const policies = ['shipping-policy', 'returns-policy', 'store-categories'];
-  if (pathname === '/') return [...policies, 'store-home'];
-  if (!pathname.startsWith('/product/')) return policies;
-  return [...policies, 'store-related', 'store-product-details', `product:${encodeURIComponent(decodeURIComponent(pathname.slice(9)))}`];
-}
+let pendingReleaseState;
+let unavailableUntil = 0;
 
 function edgeTtl(pathname, response) {
   if (response.status !== 200 || response.headers.has('Set-Cookie')) return 0;
+  const vary = (response.headers.get('Vary') ?? '').toLowerCase().split(',').map(name => name.trim());
+  if (vary.some(name => name && name !== 'accept-encoding' && !variantHeaders.includes(name))) return 0;
   const control = response.headers.get('Cache-Control') ?? '';
   if (Object.hasOwn(apiParams, pathname) || pathname.startsWith('/api/')) {
     // API routes say for themselves whether a shared cache may keep them.
@@ -57,7 +53,7 @@ function edgeTtl(pathname, response) {
   return cacheablePage.test(pathname) ? (pathname === '/shop' || pathname.startsWith('/product/') || pathname === '/' ? 120 : EDGE_TTL_SECONDS) : 0;
 }
 
-async function cacheKey(request, url, pathname, buildId) {
+async function cacheKey(request, url, pathname, buildId, revision) {
   const key = new URL(url.origin);
   key.pathname = url.pathname;
   const allowed = new Set(apiParams[pathname] ?? (pathname.startsWith('/api/') ? ['page', 'limit'] : (pageParams[pathname] ?? [])));
@@ -70,8 +66,7 @@ async function cacheKey(request, url, pathname, buildId) {
     key.searchParams.append(name, value);
   }
   key.searchParams.set('__orlina_build', buildId);
-  const revision = resourceTags(pathname).map(tag => changes.get(tag)).filter(Boolean).sort().join('.');
-  if (revision) key.searchParams.set('__orlina_revision', revision);
+  key.searchParams.set('__orlina_revision', revision);
   if (variantHeaders.some((name) => request.headers.has(name))) {
     const variant = variantHeaders.map((name) => `${name}:${request.headers.get(name) ?? ''}`).join('\n');
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(variant));
@@ -100,19 +95,38 @@ function present(request, response, status, body = response.body) {
   return copy;
 }
 
-async function forward(request, env) {
-  const response = await env.ORLINA_BACKEND.fetch(request);
-  const change = response.headers.get(PUBLIC_CACHE_INVALIDATION);
-  if (!change) return response;
-  const revision = crypto.randomUUID();
-  for (const tag of JSON.parse(change)) {
-    changes.delete(tag);
-    changes.set(tag, revision);
-    if (changes.size > 512) changes.delete(changes.keys().next().value);
-  }
+function removeInternalHeaders(response) {
+  if (!response.headers.has(PUBLIC_CACHE_INVALIDATION) && !response.headers.has(BACKEND_BUILD_HEADER)) return response;
   const sanitized = new Response(response.body, response);
   sanitized.headers.delete(PUBLIC_CACHE_INVALIDATION);
+  sanitized.headers.delete(BACKEND_BUILD_HEADER);
   return sanitized;
+}
+
+async function forward(request, env) {
+  return removeInternalHeaders(await env.ORLINA_BACKEND.fetch(request));
+}
+
+async function readReleaseState(url, env) {
+  const response = await env.ORLINA_BACKEND.fetch(new Request(new URL(RELEASE_STATE_PATH, url), {
+    signal: AbortSignal.timeout(3000),
+  }));
+  if (!response.ok) {
+    await response.body?.cancel();
+    return null;
+  }
+  const state = await response.json();
+  return typeof state.buildId === 'string' && typeof state.revision === 'string' ? state : null;
+}
+
+function releaseState(url, env) {
+  // The first Pages-first release can run against an older Worker without the state endpoint.
+  if (Date.now() < unavailableUntil) return null;
+  pendingReleaseState ??= readReleaseState(url, env).catch(() => null).then(state => {
+    if (!state) unavailableUntil = Date.now() + 5000;
+    return state;
+  }).finally(() => { pendingReleaseState = undefined; });
+  return pendingReleaseState;
 }
 
 const pages = {
@@ -123,19 +137,30 @@ const pages = {
     }
 
     const pathname = url.pathname.replace(/\/+$/, '') || '/';
+    const buildId = env.ORLINA_PREVIEW_BUILD_ID || BUILD_ID;
+    if (pathname === RELEASE_STATE_PATH && request.method === 'GET') {
+      const state = await readReleaseState(url, env).catch(() => null);
+      return Response.json({ pagesBuildId: buildId, backendBuildId: state?.buildId ?? null }, {
+        headers: { 'Cache-Control': 'private, no-store' },
+      });
+    }
+    const clientBuild = request.headers.get('x-deployment-id');
     const eligible = (request.method === 'GET' || request.method === 'HEAD')
       && !neverCached.test(pathname)
       && !(request.headers.get('Cookie') ?? '').includes(SESSION_COOKIE)
       && !(request.headers.get('Cookie') ?? '').includes(ACCESS_MARKER_COOKIE)
       && !request.headers.has('Authorization')
       && !request.headers.has('Range')
+      && (!clientBuild || clientBuild === buildId)
       && (cacheablePage.test(pathname) || Object.hasOwn(apiParams, pathname) || /^\/api\/products\/[^/]+\/reviews$/.test(pathname));
     if (!eligible) return forward(request, env);
 
     const cache = caches.default;
+    const state = cache && await releaseState(url, env);
+    if (!state || state.buildId !== buildId) return forward(request, env);
     let key;
-    try { key = await cacheKey(request, url, pathname, env.ORLINA_PREVIEW_BUILD_ID || BUILD_ID); } catch { return forward(request, env); }
-    if (!key || !cache) return forward(request, env);
+    try { key = await cacheKey(request, url, pathname, buildId, state.revision); } catch { return forward(request, env); }
+    if (!key) return forward(request, env);
     const cached = await cache.match(key).catch(() => undefined);
     if (cached) return present(request, cached, 'HIT');
 
@@ -150,8 +175,9 @@ const pages = {
         const headers = new Headers(request.headers);
         headers.delete('If-None-Match');
         headers.delete('If-Modified-Since');
-        const response = await forward(new Request(request, { method: 'GET', headers, signal: AbortSignal.timeout(BACKEND_TIMEOUT_MS) }), env);
-        const ttl = edgeTtl(pathname, response);
+        const raw = await env.ORLINA_BACKEND.fetch(new Request(request, { method: 'GET', headers, signal: AbortSignal.timeout(BACKEND_TIMEOUT_MS) }));
+        const ttl = raw.headers.get(BACKEND_BUILD_HEADER) === buildId ? edgeTtl(pathname, raw) : 0;
+        const response = removeInternalHeaders(raw);
         if (!ttl) return { response, ttl };
         const body = await response.arrayBuffer();
         const stored = new Response(body, response);
