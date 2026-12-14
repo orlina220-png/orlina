@@ -1,5 +1,6 @@
 'use client';
 
+import { readSignal } from '@/lib/read-signal';
 import React, { useState, useEffect, useRef } from 'react';
 import Link from '@/components/ui/IntentLink';
 import Image from 'next/image';
@@ -171,7 +172,7 @@ export function FullscreenSearchModal({ isOpen, onClose }: FullscreenSearchModal
       setLoadStatus('loading');
       void fetch(`/api/search?q=${encodeURIComponent(trimmedQuery)}`, {
         cache: 'no-store',
-        signal: controller.signal,
+        signal: readSignal(controller.signal),
       })
         .then(async (response) => {
           if (!response.ok) throw new Error('Search is temporarily unavailable.');
@@ -216,7 +217,6 @@ export function FullscreenSearchModal({ isOpen, onClose }: FullscreenSearchModal
   }
 
   function handleSelectHistoryItem(term: string) {
-    setQuery(term);
     handleSearchChange(term);
     inputRef.current?.focus();
   }
@@ -236,7 +236,7 @@ export function FullscreenSearchModal({ isOpen, onClose }: FullscreenSearchModal
       const params = new URLSearchParams({ q: trimmedQuery, cursor: nextCursor });
       const response = await fetch(`/api/search?${params.toString()}`, {
         cache: 'no-store',
-        signal: controller.signal,
+        signal: readSignal(controller.signal),
       });
       if (!response.ok) throw new Error('Search is temporarily unavailable.');
       const data: unknown = await response.json();

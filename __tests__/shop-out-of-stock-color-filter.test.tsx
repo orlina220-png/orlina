@@ -116,4 +116,27 @@ describe('shop filters', () => {
     await act(async () => categoryOption?.click());
     expect(push).toHaveBeenCalledWith('/shop?filter=sale&sort=best_selling&category=shoulder-bags');
   });
+
+  it('stops automatic retries after a failed page and keeps manual recovery', async () => {
+    const observe = vi.fn();
+    let notify = () => {};
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: (entries: {isIntersecting: boolean}[]) => void) {
+        notify = () => callback([{ isIntersecting: true }]);
+      }
+      observe = observe;
+      disconnect() {}
+    });
+    const request = vi.fn().mockRejectedValueOnce(Error('offline'))
+      .mockResolvedValueOnce(Response.json({ products: [{ ...products[0], id: 'next' }], total: 2 }));
+    vi.stubGlobal('fetch', request);
+    await act(async () => root.render(<ShopClient products={products} totalCount={2} />));
+    await act(async () => notify());
+    await act(async () => notify());
+    expect(observe).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(1);
+    await act(async () => container.querySelector<HTMLAnchorElement>('a.text-link')?.click());
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(container.querySelectorAll('[data-testid="product"]')).toHaveLength(2);
+  });
 });

@@ -1,3 +1,5 @@
+import { readSignal } from './read-signal';
+
 export interface PublicSettings {
   social_whatsapp_number: string;
   social_whatsapp_enabled: string;
@@ -22,47 +24,32 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
   concierge_phone: '01271188308',
 };
 
-let cachedSettings: PublicSettings | null = null;
-let inflightPromise: Promise<PublicSettings> | null = null;
+let cached: { expires: number; value: PublicSettings } | undefined;
+let pending: { controller: AbortController; promise: Promise<PublicSettings> } | undefined;
 
-/**
- * Clears the client-side settings cache and any active inflight promise,
- * allowing subsequent fetches to retrieve fresh configuration.
- */
 export function invalidatePublicSettingsCache(): void {
-  cachedSettings = null;
-  inflightPromise = null;
+  cached = undefined;
+  pending?.controller.abort();
+  pending = undefined;
 }
 
-/**
- * Deduplicates and caches client-side fetches to /api/settings.
- * When multiple layout components mount concurrently (e.g. Footer and WhatsAppFloat),
- * this ensures only 1 HTTP request is made and shared.
- */
 export async function fetchPublicSettings(options?: { forceRefresh?: boolean }): Promise<PublicSettings> {
-  if (options?.forceRefresh) {
-    invalidatePublicSettingsCache();
-  }
-
-  if (cachedSettings) return cachedSettings;
-  if (!inflightPromise) {
-    inflightPromise = (async (): Promise<PublicSettings> => {
-      try {
-        const res = await fetch('/api/settings');
-        if (res.ok) {
-          const data = await res.json();
-          const resolved: PublicSettings = { ...DEFAULT_PUBLIC_SETTINGS, ...data };
-          cachedSettings = resolved;
-          return resolved;
-        }
-      } catch {
-        // Return defaults on fetch error / aborted without permanently poisoning cachedSettings
-      } finally {
-        inflightPromise = null;
+  if (options?.forceRefresh) invalidatePublicSettingsCache();
+  if (cached && cached.expires > Date.now()) return cached.value;
+  if (pending) return pending.promise;
+  const controller = new AbortController();
+  const promise = fetch('/api/settings', { signal: readSignal(controller.signal) })
+    .then(async response => {
+      if (!response.ok) return DEFAULT_PUBLIC_SETTINGS;
+      const value: PublicSettings = { ...DEFAULT_PUBLIC_SETTINGS, ...await response.json() };
+      if (controller.signal.aborted) return cached?.value ?? DEFAULT_PUBLIC_SETTINGS;
+      if (!response.headers?.get('cache-control')?.includes('no-store')) {
+        cached = { value, expires: Date.now() + 60_000 };
       }
-      return cachedSettings ?? DEFAULT_PUBLIC_SETTINGS;
-    })();
-  }
-
-  return inflightPromise;
+      return value;
+    })
+    .catch(() => cached?.value ?? DEFAULT_PUBLIC_SETTINGS)
+    .finally(() => { if (pending?.controller === controller) pending = undefined; });
+  pending = { controller, promise };
+  return promise;
 }

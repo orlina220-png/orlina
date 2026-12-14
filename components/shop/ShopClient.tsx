@@ -1,5 +1,6 @@
 'use client';
 
+import { readSignal } from '@/lib/read-signal';
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import Link from '@/components/ui/IntentLink';
 import { useLocale } from '@/lib/locale-context';
@@ -61,6 +62,7 @@ export function ShopClient({
   // Every product received so far, used to re-filter instantly while the server fills in the rest.
   const knownProducts = useRef(new Map(initialProducts.map((product) => [product.id, product])));
   const inFlight = useRef<AbortController | null>(null);
+  const autoPaused = useRef(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   const availableColors = useMemo(
@@ -83,13 +85,14 @@ export function ShopClient({
     params.set('offset', String(offset));
     params.set('limit', String(SHOP_PAGE_SIZE));
     if (catalogVersion) params.set('v', String(catalogVersion));
-    const response = await fetch(`/api/shop/products?${params.toString()}`, { signal });
+    const response = await fetch(`/api/shop/products?${params.toString()}`, { signal: readSignal(signal) });
     if (!response.ok) throw new Error('Shop page request failed');
     return (await response.json()) as ShopPageResponse;
   }, [catalogVersion, initialCategory, initialFilter]);
 
   /** Apply a colour/sort change: show what is already loaded at once, then fetch the real first page. */
   const changeView = useCallback((color: string | null, sort: ShopSort) => {
+    autoPaused.current = false;
     setSelectedColor(color);
     setSortBy(sort);
     inFlight.current?.abort();
@@ -113,7 +116,7 @@ export function ShopClient({
         setItems(data.products);
         setTotal(data.total);
       })
-      .catch(() => { /* Keep the locally filtered cards if the network request fails. */ })
+      .catch(() => { if (!controller.signal.aborted) autoPaused.current = true; })
       .finally(() => {
         if (inFlight.current === controller) {
           inFlight.current = null;
@@ -136,11 +139,12 @@ export function ShopClient({
         // Only one request runs at a time and view changes abort it, so `items` is still current here.
         const seen = new Set(items.map((product) => product.id));
         const next = [...items, ...data.products.filter((product) => !seen.has(product.id))];
+        autoPaused.current = next.length === items.length;
         setItems(next);
         // If the catalogue shrank since the page loaded, stop asking for more.
         setTotal(data.products.length ? data.total : next.length);
       })
-      .catch(() => { /* The "Show more" link below still works as a manual fallback. */ })
+      .catch(() => { if (!controller.signal.aborted) autoPaused.current = true; })
       .finally(() => {
         if (inFlight.current === controller) {
           inFlight.current = null;
@@ -152,9 +156,10 @@ export function ShopClient({
   // Load the next page shortly before the shopper reaches the end of the grid.
   useEffect(() => {
     const node = sentinelRef.current;
-    if (!node || !hasMore || isLoading || typeof IntersectionObserver === 'undefined') return;
+    // Only a manual retry or a filter change can resume after a failed or duplicate page.
+    if (autoPaused.current || !node || !hasMore || isLoading || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) loadMore();
+      if (!document.hidden && !autoPaused.current && entries.some(entry => entry.isIntersecting)) loadMore();
     }, { rootMargin: '900px 0px' });
     observer.observe(node);
     return () => observer.disconnect();

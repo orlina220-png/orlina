@@ -96,4 +96,16 @@ describe('fetchPublicSettings', () => {
     const retried = await fetchPublicSettings();
     expect(retried.social_whatsapp_number).toBe('01233333333');
   });
+
+  it('cannot restore an invalidated value when responses arrive out of order', async () => {
+    const slow = Promise.withResolvers<Response>();
+    const spy = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(Response.json({ concierge_phone: 'new' }));
+    const old = fetchPublicSettings();
+    await fetchPublicSettings({ forceRefresh: true });
+    slow.resolve(Response.json({ concierge_phone: 'old' }));
+    await old;
+    expect((await fetchPublicSettings()).concierge_phone).toBe('new');
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
 });
