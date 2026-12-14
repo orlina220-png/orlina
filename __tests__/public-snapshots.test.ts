@@ -50,4 +50,29 @@ describe('public projections across runtime eviction', () => {
     await boot().read('home', [], 5000, async () => 'x'.repeat(190000));
     expect(data.size).toBe(0);
   });
+
+  it('rejects malformed records and measures the storage cap in UTF-8 bytes', async () => {
+    const { data, boot } = fixture();
+    data.set('catalog:home', { key: 'home', build: 'build1', expires: Date.now() + 10000, value: 'bad' });
+    expect(await boot().read('home', [], 5000, async () => 'fresh')).toBe('fresh');
+    await boot().read('categories', [], 5000, async () => 'ش'.repeat(100000));
+    expect(data.has('catalog:categories')).toBe(false);
+  });
+
+  it.each(['read', 'write', 'invalidate'])('keeps public reads and eviction working on %s failure', async failure => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fail = () => { throw Error('private details'); };
+    try {
+      const cache = createPublicCache(5, {
+        get: failure === 'read' ? fail : () => undefined,
+        put: failure === 'write' ? fail : () => {},
+        invalidate: failure === 'invalidate' ? fail : () => {},
+      });
+      const read = (v: number) => cache.read('home', ['tag'], 5000, async () => v);
+      expect(await read(1)).toBe(1);
+      cache.invalidate(['tag']);
+      expect(await read(2)).toBe(2);
+      expect(log).toHaveBeenCalledWith(JSON.stringify({event: 'orlina_snapshot_failure', operation: failure}));
+    } finally { log.mockRestore(); }
+  });
 });

@@ -26,7 +26,9 @@ export function publicSnapshots(kv, build) {
       const id = snapshotKey(key);
       if (!id) return;
       const saved = kv.get(id);
-      if (!saved || saved.key !== key || saved.build !== build || saved.expires <= Date.now()) return;
+      if (!saved || saved.key !== key || saved.build !== build || !Number.isFinite(saved.expires) ||
+          saved.expires <= Date.now() || saved.value == null || !Array.isArray(saved.tags) ||
+          !Array.isArray(saved.versions) || saved.versions.length !== tags.length) return;
       if (saved.tags.length !== tags.length || tags.some((tag, i) =>
         saved.tags[i] !== tag || saved.versions[i] !== kv.get(revisionKey(tag)))) return;
       return saved;
@@ -34,7 +36,7 @@ export function publicSnapshots(kv, build) {
     put(key, tags, value, expires) {
       const id = snapshotKey(key);
       // Never persist speculative misses or an oversized record. Date fields use structured clone.
-      if (!id || value == null || JSON.stringify(value).length > 180_000) return;
+      if (!id || value == null || new TextEncoder().encode(JSON.stringify(value)).byteLength > 180_000) return;
       kv.put(id, { key, build, expires, tags, versions: tags.map(tag => kv.get(revisionKey(tag))), value });
     },
     invalidate(tags) {

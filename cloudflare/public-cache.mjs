@@ -3,6 +3,16 @@
 export function createPublicCache(maxEntries = 256, snapshots) {
   const entries = new Map();
 
+  // A storage exception must never poison an in-flight promise or block a committed edit.
+  // Quarantine this object's snapshots on failure. Still attempt every future invalidation.
+  let degraded = false;
+  function storageFailure(operation) {
+    if (!degraded || operation === 'invalidate') {
+      console.error(JSON.stringify({ event: 'orlina_snapshot_failure', operation }));
+    }
+    degraded = true;
+  }
+
   return {
     /** @template T @param {string} key @param {string[]} tags @param {number} ttl @param {() => Promise<T>} load @param {(status: string) => void} [record] @returns {Promise<T>} */
     async read(key, tags, ttl, load, record) {
@@ -17,7 +27,9 @@ export function createPublicCache(maxEntries = 256, snapshots) {
       if (existing) entries.delete(key);
       if (entries.size >= maxEntries) entries.delete(entries.keys().next().value);
       // Read synchronously before starting the load so concurrent requests see one promise.
-      const saved = snapshots?.get(key, tags);
+      let saved;
+      try { if (!degraded) saved = snapshots?.get(key, tags); }
+      catch { storageFailure('read'); }
       if (saved) {
         record?.('snapshot');
         entries.set(key, { tags, expires: saved.expires, loading: false, value: saved.value });
@@ -29,7 +41,10 @@ export function createPublicCache(maxEntries = 256, snapshots) {
         entry.expires = Date.now() + (value === null ? Math.min(ttl, 30_000) : ttl);
         entry.loading = false;
         // An invalidation while the query was running must not repopulate either layer.
-        if (entries.get(key) === entry) snapshots?.put(key, tags, value, entry.expires);
+        if (!degraded && entries.get(key) === entry) {
+          try { snapshots?.put(key, tags, value, entry.expires); }
+          catch { storageFailure('write'); }
+        }
         return value;
       }, (error) => {
         if (entries.get(key) === entry) entries.delete(key);
@@ -41,10 +56,12 @@ export function createPublicCache(maxEntries = 256, snapshots) {
 
     invalidate(tags) {
       const changed = new Set(tags);
-      snapshots?.invalidate(changed);
+
       for (const [key, entry] of entries) {
         if (entry.tags.some((tag) => changed.has(tag))) entries.delete(key);
       }
+      try { snapshots?.invalidate(changed); }
+      catch { storageFailure('invalidate'); }
     },
   };
 }
