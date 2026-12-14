@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   productFindMany: vi.fn(),
+  indexProducts: vi.fn(),
   queryRaw: vi.fn(),
 }));
 
@@ -41,25 +42,33 @@ function product(index: number, overrides: Record<string, unknown> = {}) {
 
 describe('getShopListing', () => {
   beforeEach(() => {
-    mocks.productFindMany.mockReset();
-    mocks.queryRaw.mockReset().mockResolvedValue([]);
+    mocks.indexProducts.mockReset();
+  mocks.productFindMany.mockReset().mockImplementation(async ({where}) =>
+    (await mocks.indexProducts()).filter((p: { id: string }) => where.id.in.includes(p.id)));
+    mocks.queryRaw.mockReset().mockImplementation(async (sql: TemplateStringsArray) => {
+    if (!sql[0].includes('json_build_array')) return [];
+    return (await mocks.indexProducts()).map((p: ReturnType<typeof product>) => ({
+      ...p, colors: p.colorVariants.map(v => [v.colorNameEn, v.colorNameAr, v.colorHex]),
+    }));
+  });
   });
 
   it('returns one page of products with the full total and colour list', async () => {
-    mocks.productFindMany.mockResolvedValue(Array.from({ length: 60 }, (_, index) => product(index)));
+    mocks.indexProducts.mockResolvedValue(Array.from({ length: 60 }, (_, index) => product(index)));
     const first = await getShopListing({ offset: 0, limit: 24 });
     expect(first.products.map((item) => item.id)).toEqual(Array.from({ length: 24 }, (_, index) => `p${index}`));
     expect(first.total).toBe(60);
     expect(first.availableColors.map((color) => color.hex)).toEqual(['#000000', '#ff0000']);
-    expect(mocks.productFindMany.mock.calls[0][0].select).not.toHaveProperty('images');
-    expect(mocks.productFindMany.mock.calls[1][0].where.id.in).toHaveLength(24);
+    const index = mocks.queryRaw.mock.calls.find(([sql]) => sql[0].includes('json_build_array'));
+    expect(index?.[0][0]).not.toContain('ProductImage');
+    expect(mocks.productFindMany.mock.calls[0][0].where.id.in).toHaveLength(24);
 
     const last = await getShopListing({ offset: 48, limit: 24 });
     expect(last.products.map((item) => item.id)).toEqual(Array.from({ length: 12 }, (_, index) => `p${index + 48}`));
   });
 
   it('filters by colour and sorts best sellers first before paging', async () => {
-    mocks.productFindMany.mockResolvedValue([
+    mocks.indexProducts.mockResolvedValue([
       product(0),
       product(1),
       product(2, { isBestSeller: true }),
@@ -77,7 +86,7 @@ describe('getShopListing', () => {
   });
 
   it('keeps only real discounts on the sale filter', async () => {
-    mocks.productFindMany.mockResolvedValue([
+    mocks.indexProducts.mockResolvedValue([
       product(0, { discountPrice: 400 }),
       product(1, { discountPrice: 600 }),
     ]);

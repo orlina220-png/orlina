@@ -8,18 +8,24 @@ import { readPublicData } from './public-cache';
 import { getStoreCategories, productCardSelect, visibleProduct } from './store-catalog';
 
 function loadShopIndex() {
-  return prisma.product.findMany({
-    where: visibleProduct,
-    select: {
-      id: true, categoryId: true, createdAt: true, isNewArrival: true, isBestSeller: true,
-      basePrice: true, discountPrice: true, offerQuantity: true, offerPrice: true,
-      colorVariants: {
-        orderBy: { displayOrder: 'asc' },
-        select: { colorNameEn: true, colorNameAr: true, colorHex: true },
-      },
-    },
-    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-  }).then(products => ({ products, version: Date.now() }));
+  // Return colours in display order without sending a variant id and parent id for every swatch.
+  return prisma.$queryRaw<Array<{
+    id: string; categoryId: string | null; createdAt: Date; isNewArrival: boolean; isBestSeller: boolean;
+    basePrice: number; discountPrice: number | null; offerQuantity: number | null; offerPrice: number | null;
+    colors: [string, string, string][];
+  }>>`
+    SELECT p.id, p."categoryId", p."createdAt", p."isNewArrival", p."isBestSeller",
+      p."basePrice", p."discountPrice", p."offerQuantity", p."offerPrice",
+      COALESCE(json_agg(json_build_array(v."colorNameEn", v."colorNameAr", v."colorHex")
+        ORDER BY v."displayOrder", v.id) FILTER (WHERE v.id IS NOT NULL), '[]') AS colors
+    FROM "Product" p LEFT JOIN "ProductColorVariant" v ON v."productId" = p.id
+    WHERE p."isPublished" AND NOT p."isArchived"
+    GROUP BY p.id ORDER BY p."createdAt" DESC, p.id`.then(rows => ({
+      products: rows.map(({ colors, ...product }) => ({
+        ...product, colorVariants: colors.map(([colorNameEn, colorNameAr, colorHex]) => ({ colorNameEn, colorNameAr, colorHex })),
+      })),
+      version: Date.now(),
+    }));
 }
 
 const tags = [STORE_CATALOG_TAG, SHOP_PRODUCTS_TAG];

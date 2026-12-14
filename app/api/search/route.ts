@@ -1,5 +1,8 @@
 import type { Prisma } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
+import { readPublicData } from '@/lib/public-cache';
+import { STORE_CATALOG_TAG } from '@/lib/catalog-cache';
+import { productCovers } from '@/lib/product-cover';
 import { prisma } from '@/lib/prisma';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
 import { createRateLimiter } from '@/lib/analytics/rate-limit';
@@ -22,7 +25,7 @@ function decodeCursor(value: string): SearchCursor | null {
       typeof parsed !== 'object' ||
       parsed === null ||
       !('id' in parsed) ||
-      typeof parsed.id !== 'string' ||
+      typeof parsed.id !== 'string' || !parsed.id || parsed.id.length > 128 || parsed.id.includes('\0') ||
       !('createdAt' in parsed) ||
       typeof parsed.createdAt !== 'string'
     ) {
@@ -46,7 +49,7 @@ function encodeCursor(product: { id: string; createdAt: Date }) {
 export const GET = withDatabaseDiagnostics('api.search.GET', async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams.get('q')?.trim() ?? '';
   const cursorValue = request.nextUrl.searchParams.get('cursor');
-  if (query.length > 120 || (cursorValue?.length ?? 0) > 512) {
+  if (query.includes('\0') || query.length > 120 || (cursorValue?.length ?? 0) > 512) {
     return NextResponse.json({ error: 'Search input is too long.' }, { status: 400, headers: { 'Cache-Control': 'private, no-store' } });
   }
 
@@ -100,34 +103,35 @@ export const GET = withDatabaseDiagnostics('api.search.GET', async function GET(
   }
 
   try {
-    const records = await prisma.product.findMany({
-      where: {
-        isPublished: true,
-        isArchived: false,
-        AND: conditions,
-      },
-      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-      take: searchPageSize + 1,
-      select: {
-        id: true,
-        slug: true,
-        nameEn: true,
-        nameAr: true,
-        descriptionEn: true,
-        descriptionAr: true,
-        basePrice: true,
-        discountPrice: true,
-        createdAt: true,
-        images: {
-          take: 1,
-          orderBy: [{ isMain: 'desc' }, { displayOrder: 'asc' }],
-          select: { url: true, isMain: true },
+    // Keep search text out of persistent cache keys. Throttling and validation run even on hits.
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([query, cursor])));
+    const records = await readPublicData('search:' + Buffer.from(digest).toString('hex'), [STORE_CATALOG_TAG], 60, async () => {
+      const matches = await prisma.product.findMany({
+        where: {
+          isPublished: true,
+          isArchived: false,
+          AND: conditions,
         },
-        colorVariants: {
-          where: { isAvailable: true },
-          select: { colorNameEn: true, colorNameAr: true },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        take: searchPageSize + 1,
+        select: {
+          id: true,
+          slug: true,
+          nameEn: true,
+          nameAr: true,
+          descriptionEn: true,
+          descriptionAr: true,
+          basePrice: true,
+          discountPrice: true,
+          createdAt: true,
+          colorVariants: {
+            where: { isAvailable: true },
+            select: { colorNameEn: true, colorNameAr: true },
+          },
         },
-      },
+      });
+      const covers = await productCovers(matches.slice(0, searchPageSize).map(product => product.id));
+      return matches.map(product => ({ ...product, images: covers.get(product.id) ?? [] }));
     });
 
     const hasMore = records.length > searchPageSize;

@@ -10,8 +10,9 @@ import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
 export const revalidate = 86400;
 
 async function loadHome() {
-  const [slides, newArrivals, bestSellers, rawSaleProducts] = await prisma.$transaction([
-    prisma.heroSlide.findMany({
+  // Keep the ordered shelves independent, but hydrate a product and its media only once.
+  return prisma.$transaction(async tx => {
+    const slides = await tx.heroSlide.findMany({
       where: { isActive: true },
       orderBy: { displayOrder: 'asc' },
       select: {
@@ -25,44 +26,42 @@ async function loadHome() {
         ctaTextAr: true,
         ctaLink: true,
       },
-    }),
-    prisma.product.findMany({
-      where: { isPublished: true, isArchived: false, isNewArrival: true },
-      select: productCardSelect,
-      take: 8,
-      orderBy: { createdAt: 'desc' },
-    }),
-    prisma.product.findMany({
-      where: { isPublished: true, isArchived: false, isBestSeller: true },
-      select: productCardSelect,
-      take: 8,
-      orderBy: { createdAt: 'desc' },
-    }),
-    prisma.product.findMany({
-      where: {
-        isPublished: true,
-        isArchived: false,
-        OR: [
-          { discountPrice: { not: null } },
-          { offerQuantity: { not: null }, offerPrice: { not: null } },
-        ],
-      },
-      select: productCardSelect,
-      orderBy: { updatedAt: 'desc' },
-      // Only 8 are shown. A bounded candidate list keeps memory flat as the catalogue grows; the
-      // filter below drops only mispriced candidates, so 48 leaves ample room.
-      take: 48,
-    }),
-  ] as const);
-
-  const saleProducts = rawSaleProducts.filter((product) => {
-    const hasSalePrice = getProductPrice(product.basePrice, product.discountPrice).hasDiscount;
-    const hasQuantityDeal = product.offerQuantity !== null && product.offerPrice !== null &&
-      getQuantityOfferSubtotal(product.basePrice, product.offerQuantity, product.offerQuantity, product.offerPrice) < product.basePrice * product.offerQuantity;
-    return hasSalePrice || hasQuantityDeal;
-  }).slice(0, 8);
-
-  return { slides, newArrivals, bestSellers, saleProducts };
+    });
+    const rows = await tx.$queryRaw<Array<{
+      shelf: string; id: string; basePrice: number; discountPrice: number | null;
+      offerQuantity: number | null; offerPrice: number | null;
+    }>>`
+      WITH visible AS (
+        SELECT id, "basePrice", "discountPrice", "offerQuantity", "offerPrice",
+          "isNewArrival", "isBestSeller", "createdAt", "updatedAt"
+        FROM "Product" WHERE "isPublished" AND NOT "isArchived"
+      ), shelves AS (
+        (SELECT 'new' AS shelf, id, "createdAt" AS date FROM visible
+          WHERE "isNewArrival" ORDER BY date DESC, id LIMIT 8)
+        UNION ALL
+        (SELECT 'best', id, "createdAt" AS date FROM visible
+          WHERE "isBestSeller" ORDER BY date DESC, id LIMIT 8)
+        UNION ALL
+        (SELECT 'sale', id, "updatedAt" AS date FROM visible
+          WHERE "discountPrice" IS NOT NULL OR ("offerQuantity" IS NOT NULL AND "offerPrice" IS NOT NULL)
+          ORDER BY date DESC, id LIMIT 48)
+      )
+      SELECT s.shelf, v.id, v."basePrice", v."discountPrice", v."offerQuantity", v."offerPrice"
+      FROM shelves s JOIN visible v ON v.id = s.id ORDER BY s.date DESC, v.id`;
+    const sale = rows.filter(product => product.shelf === 'sale' && (
+      getProductPrice(product.basePrice, product.discountPrice).hasDiscount ||
+      (product.offerQuantity !== null && product.offerPrice !== null &&
+        getQuantityOfferSubtotal(product.basePrice, product.offerQuantity, product.offerQuantity, product.offerPrice) < product.basePrice * product.offerQuantity)
+    )).slice(0, 8);
+    const active = [...rows.filter(row => row.shelf !== 'sale'), ...sale];
+    const ids = [...new Set(active.map(row => row.id))];
+    const products = ids.length ? await tx.product.findMany({
+      where: { id: { in: ids }, isPublished: true, isArchived: false }, select: productCardSelect,
+    }) : [];
+    const cards = new Map(products.map(product => [product.id, product]));
+    const shelf = (name: string) => active.filter(row => row.shelf === name).flatMap(row => cards.get(row.id) ?? []);
+    return { slides, newArrivals: shelf('new'), bestSellers: shelf('best'), saleProducts: shelf('sale') };
+  }, { isolationLevel: 'RepeatableRead' });
 }
 
 async function HomePage() {

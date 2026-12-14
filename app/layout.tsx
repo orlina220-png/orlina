@@ -8,10 +8,9 @@ import './globals.css';
 import { LocaleProvider } from '@/lib/locale-context';
 import { CartProvider } from '@/lib/cart-context';
 import { StoreLayoutClient } from '@/components/layout/StoreLayoutClient';
-import { getReturnsPolicy } from '@/lib/returns-policy-server';
+import { getStoreSettings } from '@/lib/store-settings';
 import { ReturnsPolicyProvider } from '@/lib/returns-policy-context';
 import { WishlistProvider } from '@/lib/wishlist-context';
-import { getShippingPolicy } from '@/lib/shipping-policy-server';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
 import { ShippingPolicyProvider } from '@/lib/shipping-policy-context';
 import { MetaPixelProvider } from '@/components/analytics/MetaPixelProvider';
@@ -98,16 +97,8 @@ async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  // Until durable invalidation is enabled, the Pages backend reads mutable store data live.
   if (process.env.ORLINA_PAGES_PRODUCTION === '1') await connection();
-  const policyPromise = getReturnsPolicy();
-  const shippingPolicyPromise = getShippingPolicy();
-  const categoriesPromise = getStoreCategories();
-  const [{ policy }, { policy: shippingPolicy }, storeCategories] = await Promise.all([
-    policyPromise,
-    shippingPolicyPromise,
-    categoriesPromise,
-  ]);
+  const [{ policy, shippingPolicy, contact }, storeCategories] = await Promise.all([getStoreSettings(), getStoreCategories()]);
   const trackingEnabled = process.env.ORLINA_PAGES_PRODUCTION !== '1' || process.env.ORLINA_READ_ONLY !== '1';
   return (
     <html lang="en" dir="ltr" className={`${outfit.variable} ${playfair.variable} ${cairo.variable}`}>
@@ -133,7 +124,7 @@ async function RootLayout({
           <ShippingPolicyProvider policy={shippingPolicy}>
           <CartProvider>
             <WishlistProvider>
-            <StoreLayoutClient categories={storeCategories}>
+            <StoreLayoutClient categories={storeCategories} settings={contact}>
               {children}
             </StoreLayoutClient>
             </WishlistProvider>

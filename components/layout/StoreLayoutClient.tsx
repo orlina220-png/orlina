@@ -9,14 +9,17 @@ import { CartDrawer } from '../cart/CartDrawer';
 import { FullscreenSearchModal } from '../search/FullscreenSearchModal';
 import { StoreExperienceEffects } from './StoreExperienceEffects';
 import { OfferPopup } from './OfferPopup';
+import type { PublicSettings } from '@/lib/public-settings-client';
 import type { CategoryItem } from '@/components/home/ShopByCategorySection';
 
 export function StoreLayoutClient({
   children,
   categories,
+  settings,
 }: {
   children: React.ReactNode;
   categories: CategoryItem[];
+  settings: PublicSettings;
 }) {
   const pathname = useStorePathname();
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -38,7 +41,7 @@ export function StoreLayoutClient({
         {children}
       </main>
 
-      <Footer />
+      <Footer settings={settings} />
       <MobileBottomNav
         onOpenSearch={() => setIsSearchOpen(true)}
         isSearchOpen={isSearchOpen}

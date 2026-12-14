@@ -49,7 +49,15 @@ beforeEach(() => {
   });
   mocks.heroSlideFindMany.mockResolvedValue([]);
   mocks.queryRaw.mockResolvedValue([]);
-  mocks.transaction.mockImplementation((queries: Promise<unknown>[]) => Promise.all(queries));
+  mocks.transaction.mockImplementation(callback => callback({
+    heroSlide: { findMany: mocks.heroSlideFindMany },
+    product: { findMany: mocks.productFindMany },
+    $queryRaw: async () => [
+      { shelf: 'new', id: 'both' }, { shelf: 'best', id: 'both' },
+      { shelf: 'sale', id: 'invalid', basePrice: 10, discountPrice: 15, offerQuantity: null, offerPrice: null },
+      ...Array.from({ length: 12 }, (_, i) => ({ shelf: 'sale', id: 'sale' + i, basePrice: 10, discountPrice: 5 })),
+    ],
+  }));
 });
 
 function expectUnavailableVariantsIncluded(select: Record<string, unknown>) {
@@ -74,18 +82,20 @@ describe('store product variant projections', () => {
   it('passes unavailable variants through homepage collection queries', async () => {
     await HomePage();
 
-    expect(mocks.productFindMany).toHaveBeenCalledTimes(3);
+    expect(mocks.productFindMany).toHaveBeenCalledTimes(1);
+    expect(mocks.productFindMany.mock.calls[0][0].where.id.in).toEqual(['both', ...Array.from({ length: 8 }, (_, i) => 'sale' + i)]);
     for (const [args] of mocks.productFindMany.mock.calls) {
       expectUnavailableVariantsIncluded(args.select);
     }
   });
 
   it('passes unavailable variants through the shop listing query', async () => {
-    mocks.productFindMany.mockResolvedValueOnce([{ id: 'product', colorVariants: [] }]);
+    mocks.queryRaw.mockImplementation(async (sql: TemplateStringsArray) =>
+      sql[0].includes('json_build_array') ? [{ id: 'product', colors: [] }] : []);
     await ShopPage({ searchParams: Promise.resolve({}) });
 
-    expect(mocks.productFindMany).toHaveBeenCalledTimes(2);
-    expectUnavailableVariantsIncluded(mocks.productFindMany.mock.calls[1][0].select);
+    expect(mocks.productFindMany).toHaveBeenCalledTimes(1);
+    expectUnavailableVariantsIncluded(mocks.productFindMany.mock.calls[0][0].select);
   });
 
   it('passes unavailable variants through the product detail query', async () => {

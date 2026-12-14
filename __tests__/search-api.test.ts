@@ -4,6 +4,11 @@ import { NextRequest } from 'next/server';
 const mocks = vi.hoisted(() => ({ findMany: vi.fn() }));
 vi.mock('@/lib/prisma', () => ({ prisma: { product: { findMany: mocks.findMany } } }));
 
+import { runWithCloudflareDatabase } from '@/cloudflare/database-context.mjs';
+import { createPublicCache } from '@/cloudflare/public-cache.mjs';
+vi.mock('@/lib/product-cover', () => ({ productCovers: async (ids: string[]) =>
+  new Map(ids.map(id => [id, [{ url: '/bag.webp', isMain: true }]])) }));
+
 import { GET } from '../app/api/search/route';
 
 function createProduct(id: string) {
@@ -117,6 +122,16 @@ describe('public product search endpoint', () => {
       { createdAt: { lt: new Date('2026-01-02T03:04:05.000Z') } },
       { createdAt: new Date('2026-01-02T03:04:05.000Z'), id: { gt: 'product-19' } },
     ]);
+  });
+
+  it('coalesces identical public searches and refreshes after catalog edits', async () => {
+    const cache = createPublicCache();
+    const load = () => runWithCloudflareDatabase(() => GET(searchRequest('rose')), cache);
+    await Promise.all([load(), load()]);
+    expect(mocks.findMany).toHaveBeenCalledTimes(1);
+    cache.invalidate(['store-catalog']);
+    await load();
+    expect(mocks.findMany).toHaveBeenCalledTimes(2);
   });
 
   it('rejects malformed cursors without querying the database', async () => {

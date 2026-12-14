@@ -1,7 +1,7 @@
 import React from 'react';
 import type { Metadata } from 'next';
 import { connection } from 'next/server';
-import { prisma } from '@/lib/prisma';
+import { getStoreSettings } from '@/lib/store-settings';
 import { ContactClient } from '@/components/contact/ContactClient';
 
 export const metadata: Metadata = {
@@ -14,16 +14,7 @@ export const revalidate = 86400;
 
 export default async function ContactPage() {
   if (process.env.ORLINA_PAGES_PRODUCTION === '1') await connection();
-  const settingsRecords = await prisma.siteSetting.findMany({
-    where: { key: { in: ['concierge_phone', 'social_whatsapp_number', 'social_whatsapp_enabled'] } },
-    select: { key: true, value: true },
-  });
-  const settings = settingsRecords.reduce((acc, s) => {
-    acc[s.key] = s.value;
-    return acc;
-  }, {} as Record<string, string>);
-
-  const hotlinePhone = settings.concierge_phone || settings.social_whatsapp_number || '01271188308';
+  const { contact: settings, hotline: hotlinePhone } = await getStoreSettings();
   const whatsappNumber = settings.social_whatsapp_number || '01271188308';
   const whatsappEnabled = settings.social_whatsapp_enabled !== 'false';
 

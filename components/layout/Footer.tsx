@@ -1,28 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import Link from '@/components/ui/IntentLink';
 import { useStorePathname } from '@/lib/use-store-pathname';
 import { ArrowUpRight, Phone } from 'lucide-react';
 import { useLocale } from '@/lib/locale-context';
 import { InstagramIcon, FacebookIcon, TikTokIcon } from '@/components/ui/SocialIcons';
-import { fetchPublicSettings, DEFAULT_PUBLIC_SETTINGS } from '@/lib/public-settings-client';
+import type { PublicSettings } from '@/lib/public-settings-client';
 import { openConsentPreferences } from '@/lib/analytics/consent';
 import { trackContact } from '@/lib/analytics/meta-events';
 
-export function Footer() {
+export function Footer({ settings }: { settings: PublicSettings }) {
   const pathname = useStorePathname();
   const { t, isRtl } = useLocale();
-  const [settings, setSettings] = useState(DEFAULT_PUBLIC_SETTINGS);
-  useEffect(() => {
-    let active = true;
-    fetchPublicSettings().then((data) => {
-      if (active && data) setSettings((prev) => ({ ...prev, ...data }));
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
   const digits = settings.social_whatsapp_number.replace(/[^0-9]/g, '');
   const whatsapp = `https://wa.me/${digits.startsWith('20') ? digits : digits.startsWith('0') ? `2${digits}` : `20${digits}`}`;
   const socials = [
