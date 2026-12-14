@@ -79,7 +79,7 @@ async function AdminOrdersPage({ searchParams }: Props) {
 
   // Run database queries in parallel
   const [
-    totalOrdersCount,
+    filteredCount,
     orders,
     statusGroups,
     rawGovernorates,
@@ -87,7 +87,7 @@ async function AdminOrdersPage({ searchParams }: Props) {
     whatsAppSettings,
   ] = await Promise.all([
     // Total count for current filter
-    prisma.order.count({ where }),
+    Object.keys(where).length ? prisma.order.count({ where }) : null,
 
     // Paginated orders (100 per page)
     prisma.order.findMany({
@@ -145,16 +145,11 @@ async function AdminOrdersPage({ searchParams }: Props) {
       },
     }),
 
-    // Products for handbag filter/sort dropdown
-    prisma.product.findMany({
-      where: { isArchived: false },
-      select: {
-        id: true,
-        nameEn: true,
-        nameAr: true,
-      },
-      orderBy: { nameEn: 'asc' },
-    }),
+    // Only the selected option is needed until the product filter opens.
+    productId && productId !== 'ALL' ? prisma.product.findMany({
+      where: { id: productId, isArchived: false }, take: 1,
+      select: { id: true, nameEn: true, nameAr: true },
+    }) : [],
     getWhatsAppSettings(),
   ]);
 
@@ -164,6 +159,7 @@ async function AdminOrdersPage({ searchParams }: Props) {
     statusCounts[g.orderStatus] = g._count.id;
   });
 
+  const totalOrdersCount = filteredCount ?? statusGroups.reduce((sum, group) => sum + group._count.id, 0);
   const totalPages = Math.ceil(totalOrdersCount / pageSize) || 1;
 
   // Format orders data for client

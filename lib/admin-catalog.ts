@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { productCovers } from './product-cover';
 import { prisma } from './prisma';
 import { STOCK_RELEASED_STATUSES } from './order-stock-status';
 
@@ -51,7 +52,7 @@ export async function getAdminCatalogIndex(params = new URLSearchParams(), onlyI
       FROM "Product" p LEFT JOIN "Category" c ON c.id = p."categoryId"
       LEFT JOIN variants v ON v."productId" = p.id LEFT JOIN restock r ON r."productId" = p.id
     ), filtered AS (
-      SELECT * FROM catalog WHERE (${status}) AND (${stock})
+      SELECT id, pending, "createdAt", "nameEn", "basePrice", "discountPrice", stock FROM catalog WHERE (${status}) AND (${stock})
       ${category && category !== 'all' ? Prisma.sql`AND ("categoryId" = ${category} OR category = ${category})` : Prisma.empty}
       ${q ? Prisma.sql`AND (strpos(lower(concat_ws(E'\n', "nameEn", "nameAr", slug, category, "categoryAr", terms)), ${q}) > 0)` : Prisma.empty}
     ), page AS (
@@ -80,7 +81,6 @@ export async function getAdminCatalog(params?: URLSearchParams) {
       id: true, slug: true, nameEn: true, nameAr: true, basePrice: true, discountPrice: true,
       isPublished: true, isArchived: true, isNewArrival: true, isBestSeller: true,
       category: { select: { id: true, nameEn: true, nameAr: true, slug: true } },
-      images: { select: { url: true, isMain: true }, orderBy: [{ isMain: 'desc' }, { displayOrder: 'asc' }], take: 1 },
       colorVariants: {
         where: { isAvailable: true }, orderBy: { displayOrder: 'asc' },
         select: { id: true, sku: true, colorHex: true, colorNameEn: true, colorNameAr: true, stock: true, restockedAt: true, priceOverride: true },
@@ -89,7 +89,10 @@ export async function getAdminCatalog(params?: URLSearchParams) {
       createdAt: true, updatedAt: true,
     },
   }) : [];
-  const byId = new Map(rows.map(row => [row.id, { ...row, pendingRestock: index.pending[row.id] ?? 0 }]));
+  const covers = await productCovers(index.ids);
+  const byId = new Map(rows.map(row => [row.id, {
+    ...row, images: covers.get(row.id) ?? [], pendingRestock: index.pending[row.id] ?? 0,
+  }]));
   const products = index.ids.flatMap(id => byId.get(id) ?? []);
   return { products, total: index.total, page: index.page, pageSize: ADMIN_CATALOG_PAGE_SIZE,
     summary: index.summary, categoryCounts: index.categoryCounts };

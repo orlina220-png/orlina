@@ -11,6 +11,20 @@ export async function GET(request: NextRequest) {
   if (!await getAdminSession()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers });
   const q = request.nextUrl.searchParams.get('q')?.trim().slice(0, 100) ?? '';
   const page = Math.min(500, Math.max(1, Number.parseInt(request.nextUrl.searchParams.get('page') ?? '', 10) || 1));
+  if (request.nextUrl.searchParams.get('mode') === 'filter') {
+    const options = await prisma.product.findMany({
+      where: {
+        isArchived: false,
+        ...(q && { OR: [
+          { nameEn: { contains: q, mode: 'insensitive' } }, { nameAr: { contains: q } }, { id: { contains: q } },
+        ] }),
+      },
+      orderBy: [{ nameEn: 'asc' }, { id: 'asc' }],
+      select: { id: true, nameEn: true, nameAr: true },
+      skip: (page - 1) * pageSize, take: pageSize + 1,
+    });
+    return NextResponse.json({ products: options.slice(0, pageSize), hasMore: options.length > pageSize }, { headers });
+  }
   const products = await prisma.product.findMany({
     where: {
       ...visibleProduct,

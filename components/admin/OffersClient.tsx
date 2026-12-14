@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Gift, Tags, Plus, Search, Pencil, Copy, Pause, Play, CalendarDays, Check, ArrowRight, Package, Sparkles, Percent, ShoppingBag, Calculator, Banknote } from 'lucide-react';
 import { offerDescription, offerInputSchema, offerState, priceOffers, type Offer, type OfferInput } from '@/lib/offers';
 import { formatEgp } from '@/lib/money';
@@ -30,7 +30,11 @@ function normalizeKind(values: OfferInput): OfferInput {
   };
 }
 
-export function OffersClient({ initialOffers, products }: { initialOffers: Offer[]; products: OfferProduct[] }) {
+export function OffersClient({ initialOffers, products: supplied }: { initialOffers: Offer[]; products?: OfferProduct[] }) {
+  const [catalog, setCatalog] = useState(supplied);
+  const [exclusionsOpen, setExclusionsOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const products = catalog ?? [];
   const [offers, setOffers] = useState(initialOffers);
   const [draft, setDraft] = useState<OfferInput>(emptyOffer);
   const [editing, setEditing] = useState<Offer | null>(null);
@@ -46,6 +50,17 @@ export function OffersClient({ initialOffers, products }: { initialOffers: Offer
   const visibleOffers = offers.filter(offer => (filter === 'ALL' || offerState(offer) === filter) && (offer.nameEn + ' ' + offer.nameAr).toLowerCase().includes(query.trim().toLowerCase()));
   const grouped = isGrouped(draft.kind);
   const separateRewards = draft.kind === 'BUY_GET' && draft.rewardScope === 'SELECTED';
+  const needsProducts = draft.scope === 'SELECTED' || separateRewards || exclusionsOpen || Boolean(draft.excludedProductIds?.length);
+  useEffect(() => {
+    if (!needsProducts || catalog || failed) return;
+    const controller = new AbortController();
+    void fetch('/api/admin/offers/products', { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (!controller.signal.aborted) setCatalog(data.products);
+    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [needsProducts, catalog, failed]);
   const discountTarget = draft.kind === 'ORDER_DISCOUNT' ? 'the eligible subtotal' : draft.kind === 'BUY_GET' ? 'each reward piece' : 'each eligible piece';
   const discountOptions: AdminSelectOption[] = [
     ...(draft.kind === 'BUY_GET' ? [{ value: 'FREE', label: 'Free', description: 'Give the reward pieces at no charge.', icon: <Gift size={17} /> }] : []),
@@ -172,9 +187,12 @@ export function OffersClient({ initialOffers, products }: { initialOffers: Offer
           </section>
 
           <section className="offer-editor-section"><h3><span>02</span>Choose the products</h3>
+            {needsProducts && !catalog && (failed
+              ? <button type="button" onClick={() => setFailed(false)}>Could not load products. Retry</button>
+              : <p role="status">Loading products…</p>)}
             <div className="offer-scope-picker"><label><input type="radio" name="offer-scope" checked={draft.scope === 'ALL'} onChange={() => field('scope', 'ALL')} /><span>All products<small>Includes future products</small></span></label><label><input type="radio" name="offer-scope" checked={draft.scope === 'SELECTED'} onChange={() => field('scope', 'SELECTED')} /><span>Selected products<small>Create your own edit</small></span></label></div>
             {draft.scope === 'SELECTED' && <OfferProductPicker key={editing?.id ?? 'new'} products={products} value={draft.productIds} onChange={ids => field('productIds', ids)} disabled={busy} />}
-            {draft.scope === 'ALL' && <details className="offer-exclusions" open={(draft.excludedProductIds?.length ?? 0) > 0 || undefined}>
+            {draft.scope === 'ALL' && <details onToggle={event => setExclusionsOpen(event.currentTarget.open)} className="offer-exclusions" open={(draft.excludedProductIds?.length ?? 0) > 0 || undefined}>
               <summary><span><strong>Exclude products</strong><small>Optional · pick the products you don’t want in this offer</small></span><b>{draft.excludedProductIds?.length ?? 0} excluded</b></summary>
               <p className="offer-help">Excluded products are sold at their normal price and don’t count toward this offer’s conditions. New products you add later are included unless you exclude them here.</p>
               <OfferProductPicker key={'excluded-' + (editing?.id ?? 'new')} purpose="exclude" products={products} value={draft.excludedProductIds ?? []} onChange={ids => field('excludedProductIds', ids)} disabled={busy} />

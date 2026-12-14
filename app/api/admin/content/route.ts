@@ -16,7 +16,7 @@ export async function GET() {
     const slides = await prisma.heroSlide.findMany({
       orderBy: { displayOrder: 'asc' },
     });
-    const settings = await prisma.siteSetting.findMany({ where: { NOT: { key: { startsWith: 'promotion:' } } } });
+    const settings = await prisma.siteSetting.findMany({ where: { NOT: { key: { startsWith: 'promotion:' } } }, select: { key: true, value: true } });
     const settingsMap = settings.reduce((acc, s) => {
       acc[s.key] = s.value;
       return acc;
@@ -105,6 +105,7 @@ export async function PUT(req: NextRequest) {
         for (const [key, value] of Object.entries(settings)) {
           if (key === RETURNS_POLICY_KEY || key.startsWith('promotion:')) continue;
           await tx.siteSetting.upsert({
+            select: { key: true },
             where: { key },
             update: { value: String(value) },
             create: { key, value: String(value) },

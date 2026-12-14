@@ -1,5 +1,6 @@
 'use client';
 
+import { OrderProductFilter } from './OrderProductFilter';
 import React, { useState, useRef, useTransition } from 'react';
 import { useRouter, useSearchParams, usePathname } from 'next/navigation';
 import { Search, Printer, ChevronLeft, ChevronRight, CheckCircle2, ShoppingBag, Check, MapPin, FileSpreadsheet, LoaderCircle } from 'lucide-react';
@@ -447,7 +448,7 @@ export function OrdersManagerClient({
           {/* Product Filter */}
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] font-semibold text-gray-500">Handbag:</span>
-            <AdminSelect value={currentProductId || 'ALL'} onChange={value => updateQuery({ productId: value })} label="Filter orders by product" searchable compact options={[{ value: 'ALL', label: 'All products' }, ...products.map(product => ({ value: product.id, label: product.nameEn, description: product.nameAr }))]} />
+            <OrderProductFilter value={currentProductId || 'ALL'} onChange={value => updateQuery({ productId: value })} selected={products} />
           </div>
         </div>
       </div>

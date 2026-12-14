@@ -3,7 +3,7 @@ import { getAdminSession, requireAdminSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
 
-export const GET = withDatabaseDiagnostics('api.admin.notifications.GET', async function GET() {
+export const GET = withDatabaseDiagnostics('api.admin.notifications.GET', async function GET(request?: NextRequest) {
   let session;
   try {
     session = await getAdminSession();
@@ -17,6 +17,13 @@ export const GET = withDatabaseDiagnostics('api.admin.notifications.GET', async 
   }
 
   try {
+    if (request?.nextUrl.searchParams.get('summary') === '1') {
+      const [summary] = await prisma.$queryRaw<{ unreadCount: number; latest: string | null }[]>`
+        SELECT count(*)::int AS "unreadCount",
+          (SELECT id FROM "Notification" ORDER BY "createdAt" DESC, id DESC LIMIT 1) AS latest
+        FROM "Notification" WHERE NOT "isRead"`;
+      return NextResponse.json(summary, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
     const [notifications, unreadCount] = await prisma.$transaction([
       prisma.notification.findMany({
         orderBy: { createdAt: 'desc' },

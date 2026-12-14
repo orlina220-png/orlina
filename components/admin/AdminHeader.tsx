@@ -26,15 +26,25 @@ export function AdminHeader({ onOpenMenu, menuOpen, menuButtonRef }: { onOpenMen
   const section = SECTION_NAMES[pathname.split('/')[2]] || 'Overview';
 
   const notificationRequest = useRef<AbortController | null>(null);
-  const fetchNotifications = useCallback(async () => {
-    if (notificationRequest.current) return;
+  const summaryPending = useRef(false);
+  const fetchNotifications = useCallback(async (summary = false) => {
+    if (notificationRequest.current) {
+      if (summary || !summaryPending.current) return;
+      notificationRequest.current.abort();
+    }
+    summaryPending.current = summary;
     const controller = new AbortController();
     notificationRequest.current = controller;
     try {
-      const response = await fetch('/api/admin/notifications', { signal: controller.signal });
+      const response = await fetch('/api/admin/notifications' + (summary ? '?summary=1' : ''), { signal: controller.signal });
       if (!response.ok) return;
       const data = await response.json();
       if (controller.signal.aborted) return;
+      if (summary) {
+        latestNotification.current = data.latest ?? null;
+        setUnreadCount(data.unreadCount ?? 0);
+        return;
+      }
       const items: NotificationItem[] = data.notifications || [];
       const seen = latestNotification.current;
       const seenIndex = seen ? items.findIndex(item => item.id === seen) : -1;
@@ -50,13 +60,23 @@ export function AdminHeader({ onOpenMenu, menuOpen, menuButtonRef }: { onOpenMen
 
   useEffect(() => {
     const serviceWorker = navigator.serviceWorker;
-    const onPush = (event: MessageEvent) => {
-      if (event.data?.type === 'orlina-admin-notification') void fetchNotifications();
+    let pending: 'summary' | 'full' | null = 'summary';
+    const flush = () => {
+      if (document.hidden || !pending) return;
+      void fetchNotifications(pending === 'summary');
+      pending = null;
     };
-    const initial = window.setTimeout(() => void fetchNotifications(), 0);
+    const onPush = (event: MessageEvent) => {
+      if (event.data?.type !== 'orlina-admin-notification') return;
+      pending = 'full';
+      flush();
+    };
+    const initial = window.setTimeout(flush, 0);
+    document.addEventListener('visibilitychange', flush);
     serviceWorker?.addEventListener('message', onPush);
     return () => {
       window.clearTimeout(initial);
+      document.removeEventListener('visibilitychange', flush);
       notificationRequest.current?.abort();
       notificationRequest.current = null;
       serviceWorker?.removeEventListener('message', onPush);

@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { getAdminSession } from '@/lib/auth';
+import { publicSettingKeys } from '@/lib/store-settings';
 import { prisma } from '@/lib/prisma';
 import { ContentClient } from '@/components/admin/ContentClient';
 import { DEFAULT_HERO_SLIDES } from '@/lib/hero-slides';
@@ -21,7 +22,9 @@ export default async function AdminContentPage() {
         isActive: true,
       }));
 
-  const settingsRecords = await prisma.siteSetting.findMany({ where: { NOT: { key: { startsWith: 'promotion:' } } } });
+  const settingsRecords = await prisma.siteSetting.findMany({
+    where: { key: { in: publicSettingKeys } }, select: { key: true, value: true },
+  });
   const settings = settingsRecords.reduce((acc, s) => {
     acc[s.key] = s.value;
     return acc;

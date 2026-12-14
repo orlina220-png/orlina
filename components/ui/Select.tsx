@@ -27,13 +27,15 @@ export interface SelectProps {
   label: string;
   placeholder?: string;
   searchable?: boolean;
+  onSearch?: (query: string | null) => void;
+  onLoadMore?: () => void;
   disabled?: boolean;
   compact?: boolean;
   className?: string;
   menuClassName?: string;
 }
 
-export function Select({ value, options, onChange, label, placeholder = 'Choose an option', searchable = false, disabled = false, compact = false, className = '', menuClassName = '', id: triggerId, dir, searchPlaceholder = 'Search / ابحث…', emptyMessage = 'No matching options.', menuHint }: SelectProps) {
+export function Select({ value, options, onSearch, onLoadMore, onChange, label, placeholder = 'Choose an option', searchable = false, disabled = false, compact = false, className = '', menuClassName = '', id: triggerId, dir, searchPlaceholder = 'Search / ابحث…', emptyMessage = 'No matching options.', menuHint }: SelectProps) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -48,10 +50,14 @@ export function Select({ value, options, onChange, label, placeholder = 'Choose 
   const [direction, setDirection] = useState<'ltr' | 'rtl'>(dir ?? 'ltr');
   const isOpen = open && !disabled;
   const selected = options.find(option => option.value === value);
-  const filtered = options.filter(option => `${option.label} ${option.description || ''} ${option.value}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const filtered = onSearch ? options : options.filter(option => `${option.label} ${option.description || ''} ${option.value}`.toLowerCase().includes(query.trim().toLowerCase()));
   const enabled = filtered.filter(option => !option.disabled);
   const active = enabled.find(option => option.value === activeValue) ?? enabled[0];
   const activeIndex = filtered.findIndex(option => option.value === active?.value);
+
+  useEffect(() => {
+    onSearch?.(isOpen ? query : null);
+  }, [isOpen, query, onSearch]);
 
   const close = useCallback((restoreFocus = false) => {
     setOpen(false);
@@ -206,6 +212,7 @@ export function Select({ value, options, onChange, label, placeholder = 'Choose 
         </div>)}
         {filtered.length === 0 && <p className="boutique-select-empty" role="status">{emptyMessage}</p>}
       </div>
+      {onLoadMore && <button type="button" className="boutique-select-hint" onClick={onLoadMore}>Load more products</button>}
       {menuHint && <p className="boutique-select-hint">{menuHint}</p>}
     </div>, host)}
   </div>;

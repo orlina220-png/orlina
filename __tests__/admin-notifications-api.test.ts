@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  summary: vi.fn(),
   session: vi.fn(),
   requireAdminSession: vi.fn(),
   findMany: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock('@/lib/auth', () => ({
 }));
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $queryRaw: mocks.summary,
     notification: {
       findMany: mocks.findMany,
       count: mocks.count,
@@ -50,6 +52,17 @@ describe('admin notifications API', () => {
     expect(response.status).toBe(401);
     expect(mocks.transaction).not.toHaveBeenCalled();
     expect(mocks.findMany).not.toHaveBeenCalled();
+  });
+
+  it('loads only a private unread count and cursor until the list is opened', async () => {
+    mocks.summary.mockResolvedValue([{ unreadCount: 2, latest: 'last' }]);
+    const response = await GET(new NextRequest('http://localhost/api/admin/notifications?summary=1'));
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.json()).toEqual({ unreadCount: 2, latest: 'last' });
+    expect(mocks.findMany).not.toHaveBeenCalled();
+    mocks.session.mockResolvedValue(null);
+    expect((await GET(new NextRequest('http://localhost/api/admin/notifications?summary=1'))).status).toBe(401);
+    expect(mocks.summary).toHaveBeenCalledTimes(1);
   });
 
   it('loads live notification data and unread count in one transaction', async () => {

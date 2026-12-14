@@ -34,6 +34,18 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 describe('offer editor', () => {
+  it('waits for the scoped picker before fetching a private product list and reuses it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ products }) })));
+    act(() => root.render(<OffersClient initialOffers={[]} />));
+    expect(fetch).not.toHaveBeenCalled();
+    const scopes = container.querySelectorAll<HTMLInputElement>('input[name="offer-scope"]');
+    await act(async () => scopes[1].click());
+    expect(container.querySelector('.offer-product-option input[value="p1"]')).not.toBeNull();
+    click(scopes[0]);
+    click(scopes[1]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('creates a scoped gift offer with selected products and an explicit active status', async () => {
     act(() => root.render(<OffersClient initialOffers={[]} products={products} />));
     click([...container.querySelectorAll('button')].find(button => button.textContent === 'Buy 1, get 2 free')!);

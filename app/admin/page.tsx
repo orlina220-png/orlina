@@ -1,6 +1,7 @@
 import React from 'react';
 import { getAdminSession } from '@/lib/auth';
 import { redirect } from 'next/navigation';
+import { Prisma, type Order } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { formatEgp } from '@/lib/money';
 import { cairoDayStart, nextReportDate, validReportDate } from '@/lib/report-dates';
@@ -53,62 +54,35 @@ async function AdminOverviewPage({ searchParams }: AdminOverviewPageProps) {
         ...(from ? { gte: cairoDayStart(from) } : {}),
         ...(to ? { lt: cairoDayStart(nextReportDate(to)) } : {}),
       };
-  const orderDateFilter = { createdAt: dateRange };
-
-  const [orderGroups, pendingProofs, lowStockVariants, recentOrders] = await prisma.$transaction([
-    prisma.order.groupBy({
-      by: ['orderStatus'],
-      where: orderDateFilter,
-      orderBy: { orderStatus: 'asc' },
-      _count: { _all: true },
-      _sum: { finalTotal: true },
-    }),
-    prisma.payment.count({
-      where: { status: 'PENDING_REVIEW', createdAt: dateRange },
-    }),
-    prisma.productColorVariant.findMany({
-      where: { stock: { lte: 2 }, isAvailable: true },
-      select: {
-        id: true,
-        stock: true,
-        colorHex: true,
-        colorNameEn: true,
-        product: { select: { nameEn: true } },
-      },
-      take: 5,
-    }),
-    prisma.order.findMany({
-      where: orderDateFilter,
-      take: 6,
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        orderNumber: true,
-        customerName: true,
-        governorateNameEn: true,
-        paymentMethod: true,
-        orderStatus: true,
-        finalTotal: true,
-      },
-    }),
-  ] as const);
-  const countForGroup = (group: (typeof orderGroups)[number]) => {
-    const count = group._count;
-    return count && typeof count === 'object' ? count._all ?? 0 : 0;
+  const dates = Prisma.sql`WHERE TRUE
+    ${dateRange.gte ? Prisma.sql`AND "createdAt" >= ${dateRange.gte}` : Prisma.empty}
+    ${dateRange.lt ? Prisma.sql`AND "createdAt" < ${dateRange.lt}` : Prisma.empty}`;
+  type Overview = {
+    totalOrders: number; pendingOrders: number; confirmedOrders: number; deliveredOrders: number;
+    cancelledOrders: number; totalRevenue: number; pendingProofs: number;
+    recentOrders: Pick<Order, 'id' | 'orderNumber' | 'customerName' | 'governorateNameEn' | 'paymentMethod' | 'orderStatus' | 'finalTotal'>[];
+    lowStockVariants: { id: string; stock: number; colorHex: string; colorNameEn: string; productName: string }[];
   };
-  const countForStatus = (status: string) => {
-    const group = orderGroups.find((g) => g.orderStatus === status);
-    return group ? countForGroup(group) : 0;
-  };
-  const totalOrders = orderGroups.reduce((sum, group) => sum + countForGroup(group), 0);
-  const pendingOrders = countForStatus('PENDING');
-  const confirmedOrders = countForStatus('CONFIRMED');
-  const deliveredOrders = countForStatus('DELIVERED');
-  const cancelledOrders = countForStatus('CANCELLED');
-  const totalRevenue = orderGroups.reduce((sum, group) => {
-    const total = group._sum && typeof group._sum === 'object' ? group._sum.finalTotal ?? 0 : 0;
-    return sum + (group.orderStatus === 'CANCELLED' ? 0 : total);
-  }, 0);
+  // A single statement provides one consistent snapshot. Date filters never constrain current stock.
+  const [{ totalOrders, pendingOrders, confirmedOrders, deliveredOrders, cancelledOrders,
+    totalRevenue, pendingProofs, recentOrders, lowStockVariants }] = await prisma.$queryRaw<Overview[]>`
+    SELECT count(*)::int AS "totalOrders",
+      (count(*) FILTER (WHERE "orderStatus" = 'PENDING'))::int AS "pendingOrders",
+      (count(*) FILTER (WHERE "orderStatus" = 'CONFIRMED'))::int AS "confirmedOrders",
+      (count(*) FILTER (WHERE "orderStatus" = 'DELIVERED'))::int AS "deliveredOrders",
+      (count(*) FILTER (WHERE "orderStatus" = 'CANCELLED'))::int AS "cancelledOrders",
+      COALESCE(sum("finalTotal") FILTER (WHERE "orderStatus" <> 'CANCELLED'), 0) AS "totalRevenue",
+      (SELECT count(*)::int FROM "Payment" ${dates} AND status = 'PENDING_REVIEW') AS "pendingProofs",
+      COALESCE((SELECT json_agg(recent) FROM (
+        SELECT id, "orderNumber", "customerName", "governorateNameEn", "paymentMethod", "orderStatus", "finalTotal"
+        FROM "Order" ${dates} ORDER BY "createdAt" DESC, id LIMIT 6
+      ) recent), '[]') AS "recentOrders",
+      COALESCE((SELECT json_agg(low) FROM (
+        SELECT v.id, v.stock, v."colorHex", v."colorNameEn", p."nameEn" AS "productName"
+        FROM "ProductColorVariant" v JOIN "Product" p ON p.id = v."productId"
+        WHERE v.stock <= 2 AND v."isAvailable" ORDER BY v.stock, v.id LIMIT 5
+      ) low), '[]') AS "lowStockVariants"
+    FROM "Order" ${dates}`;
 
   const dateDescription = hasDateError || (!from && !to) ? 'All dates'
     : from && to ? `${displayDate(from)} – ${displayDate(to)}`
@@ -296,7 +270,7 @@ async function AdminOverviewPage({ searchParams }: AdminOverviewPageProps) {
                     className="flex items-center justify-between p-2.5 rounded-xl bg-[#FCF7F8] text-xs border border-[#E9D9DE]"
                   >
                     <div>
-                      <div className="font-bold text-[#532735] line-clamp-1">{v.product.nameEn}</div>
+                      <div className="font-bold text-[#532735] line-clamp-1">{v.productName}</div>
                       <div className="text-[11px] text-gray-500 flex items-center gap-1.5 mt-0.5">
                         <span className="w-2.5 h-2.5 rounded-full border" style={{ backgroundColor: v.colorHex }} />
                         <span>{v.colorNameEn}</span>
