@@ -46,3 +46,14 @@ jobs:
           WHATSAPP_TEST_DATABASE_URL: postgresql://postgres:orlina-ci-fixture@127.0.0.1:5432/orlina_whatsapp_ci
           TEST_DATABASE_URL: postgresql://postgres:orlina-ci-fixture@127.0.0.1:5432/orlina_order_ci
       - run: npm audit --omit=dev --audit-level=high
+      - name: Build the Pages and Worker pair with isolated data
+        run: npm run build:pages
+        env:
+          DATABASE_URL: postgresql://postgres:orlina-ci-fixture@127.0.0.1:5432/orlina_whatsapp_ci
+          DIRECT_URL: postgresql://postgres:orlina-ci-fixture@127.0.0.1:5432/orlina_whatsapp_ci
+          AUTH_SECRET: orlina-ci-test-fixture-only-at-least-32-characters
+      - name: Verify resource budgets in three fresh databases
+        timeout-minutes: 10
+        run: npm run perf
+        env:
+          PERF_DATABASE_URL: postgresql://postgres:orlina-ci-fixture@127.0.0.1:5432/postgres
