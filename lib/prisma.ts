@@ -50,6 +50,35 @@ class ObservedPrismaPg extends PrismaPg {
   override async connect() {
     const adapter = await super.connect();
     observeQueries(adapter);
+    if (process.env.ORLINA_CLOUDFLARE === '1') {
+      const pool = adapter.underlyingDriver();
+      const created = new WeakMap<object, number>();
+      const released = new WeakMap<object, number>();
+      const stats = { connects: 0, acquires: 0, removes: 0, idleErrors: 0, peakBusy: 0,
+        oldestMs: 0, reuseWithin5s: 0, openedAfter5to10s: 0, openedAfter10to15s: 0, openedAfter15to30s: 0 };
+      let lastRelease = 0;
+      pool.on('connect', client => {
+        stats.connects++;
+        created.set(client, Date.now());
+        const gap = Date.now() - lastRelease;
+        if (gap > 5000 && gap <= 10000) stats.openedAfter5to10s++;
+        if (gap > 10000 && gap <= 15000) stats.openedAfter10to15s++;
+        if (gap > 15000 && gap <= 30000) stats.openedAfter15to30s++;
+      });
+      pool.on('release', (_error, client) => { lastRelease = Date.now(); released.set(client, lastRelease); });
+      pool.on('remove', () => { stats.removes++; });
+      pool.on('error', () => { stats.idleErrors++; });
+      pool.on('acquire', client => {
+        stats.acquires++;
+        const now = Date.now();
+        stats.peakBusy = Math.max(stats.peakBusy, pool.totalCount - pool.idleCount);
+        stats.oldestMs = Math.max(stats.oldestMs, now - (created.get(client) ?? now));
+        if (now - (released.get(client) ?? 0) <= 5000) stats.reuseWithin5s++;
+        const metrics = getCloudflareRequest()?.metrics;
+        // Cumulative for this pool instance. No host, connection string, SQL or identifiers.
+        if (metrics) metrics.pool = { ...stats, size: pool.totalCount, waiting: pool.waitingCount };
+      });
+    }
     const startTransaction = adapter.startTransaction.bind(adapter);
     adapter.startTransaction = async (...args) => {
       const tx = await startTransaction(...args);

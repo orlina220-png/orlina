@@ -28,7 +28,7 @@ export function measureResponse(response, metrics) {
     const { queries, errors, slow, repeatedShapes, resultRows, estimatedDatabaseValueBytes, cache } = metrics;
     console.info(JSON.stringify({ event: 'orlina_request_performance', route, method, rate, status,
       durationMs: Math.round(performance.now() - started), queries, errors, slow, repeatedShapes,
-      resultRows, estimatedDatabaseValueBytes, responseBodyBytes: bytes, cache }));
+      resultRows, estimatedDatabaseValueBytes, responseBodyBytes: bytes, cache, pool: metrics.pool }));
   };
   if (!response.body) { finish(); return response; }
   const measured = new TransformStream({

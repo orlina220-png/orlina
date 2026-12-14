@@ -2,8 +2,8 @@
 // everything else goes to the orlina-backend Worker over a service binding.
 //
 // Anonymous storefront pages do not depend on cookies or headers, so this script keeps a short
-// per-data-centre copy of them. A hit costs one Pages Functions request and no backend, Durable
-// Object or database work. Prices and stock are always re-checked by /api/cart/quote and
+// per-data-centre copy of them. A hit checks the build and revision but skips the Next render
+// and PostgreSQL. Prices and stock are always re-checked by /api/cart/quote and
 // /api/orders/create, which are never cached.
 
 export const RELEASE_STATE_PATH = '/api/_orlina/cache-state';

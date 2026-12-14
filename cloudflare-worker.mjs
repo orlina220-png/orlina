@@ -3,6 +3,7 @@ import { buildId } from './.open-next/cloudflare/orlina-build.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { runWithCloudflareDatabase } from './cloudflare/database-context.mjs';
 import { createPublicCache, PUBLIC_CACHE_INVALIDATION } from './cloudflare/public-cache.mjs';
+import { publicSnapshots } from './cloudflare/public-snapshots.mjs';
 import { measureResponse, sampleRequest } from './cloudflare/performance.mjs';
 import pages, { BACKEND_BUILD_HEADER, RELEASE_STATE_PATH } from './cloudflare-pages.mjs';
 
@@ -31,7 +32,7 @@ function storefrontRuntime(pathname) {
 
 // Keep the workerd entrypoint small. The runtime objects run Next's heavier rendering and writes.
 export class StorefrontRuntime extends DurableObject {
-  catalog = createPublicCache();
+  catalog = createPublicCache(256, publicSnapshots(this.ctx.storage.kv, buildId));
   // The database client and its pooler connections, reused by this object's later requests.
   database = {};
 
