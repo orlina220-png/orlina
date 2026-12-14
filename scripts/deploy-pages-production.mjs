@@ -15,6 +15,7 @@ const account = '8f519e3f1a09dbf6803b96cf3e47fcdd';
 const origin = 'https://orlina-store.pages.dev';
 const destination = '.pages-dist';
 const backendConfig = ['--config', 'wrangler.backend.jsonc', '--env='];
+const switchBackend = [...backendConfig, '--durable-objects-code-update-mode', 'immediate'];
 const [releaseBranch, bootstrapDirectory] = process.argv.slice(2);
 const record = { startedAt: new Date().toISOString(), githubRepository: repository, productionBranch: branch };
 let recordFile;
@@ -154,9 +155,11 @@ async function deploy() {
     assert.equal(priorPages.latest_stage.status, 'success', 'Previous Pages deployment state');
     const priorServing = await servingBuilds();
     const oldBuilds = await previousBuilds(priorPages);
-    const previousActive = oldBuilds.find(build => build.buildId === priorServing.backendBuildId);
-    assert(!priorServing.backendBuildId || previousActive, 'Public Pages assets must cover the active Worker build');
-    const retained = [previousActive ?? oldBuilds[0], ...oldBuilds.filter(build => build !== (previousActive ?? oldBuilds[0]))]
+    const previousActive = priorServing.backendBuildId
+      ? oldBuilds.find(build => build.buildId === priorServing.backendBuildId)
+      : oldBuilds.find(build => build.source === oldGit);
+    assert(previousActive, 'Public Pages assets must cover the active Worker build');
+    const retained = [previousActive, ...oldBuilds.filter(build => build !== previousActive)]
       .filter(build => build.buildId !== candidate.buildId).slice(0, 2);
     const builds = [candidate, ...retained];
     assetsFor(builds);
@@ -199,7 +202,7 @@ async function deploy() {
 
       workerAttempted = true;
       save('switching-worker');
-      wrangler(['deploy', ...backendConfig, '--message', 'ORLINA production ' + source.slice(0, 12)], process.env.ORLINA_WORKER_PROFILE, true);
+      wrangler(['deploy', ...switchBackend, '--message', 'ORLINA production ' + source.slice(0, 12)], process.env.ORLINA_WORKER_PROFILE, true);
       const liveWorker = workerStatus();
       record.workerVersion = activeVersion(liveWorker);
       record.workerDeployment = liveWorker.id;
@@ -208,6 +211,13 @@ async function deploy() {
         const serving = await servingBuilds();
         assert.equal(serving.pagesBuildId, candidate.buildId, 'Public Pages build');
         assert.equal(serving.backendBuildId, candidate.buildId, 'Public backend build');
+        // A stale administration Durable Object returns 405/404 for these new routes.
+        // They reject an anonymous request before querying PostgreSQL.
+        for (const route of ['/api/admin/products/list', '/api/admin/orders/catalog']) {
+          const response = await fetch(origin + route, { signal: AbortSignal.timeout(5000), redirect: 'manual' });
+          await response.body?.cancel();
+          assert.equal(response.status, 401, 'Production admin renderer ' + route);
+        }
       }, 20000);
       save('smoke-testing-live-release');
       record.after = await smokeProduction(candidate);
@@ -222,7 +232,7 @@ async function deploy() {
         // Keep the superset Pages deployment so both builds still have assets during rollback.
         // The Pages version check bypasses shared HTML as soon as the prior Worker is restored.
         if (activeVersion(workerStatus()) !== priorVersion) {
-          wrangler(['rollback', priorVersion, ...backendConfig, '--yes', '--message', 'Rollback ORLINA ' + source.slice(0, 12)],
+          wrangler(['rollback', priorVersion, ...switchBackend, '--yes', '--message', 'Rollback ORLINA ' + source.slice(0, 12)],
             process.env.ORLINA_WORKER_PROFILE, true);
         }
         assert.equal(activeVersion(workerStatus()), priorVersion, 'Restored production Worker');
