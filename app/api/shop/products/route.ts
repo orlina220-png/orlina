@@ -39,8 +39,8 @@ export const GET = withDatabaseDiagnostics('api.shop.products.GET', async functi
       { products: listing.products, total: listing.total },
       { headers: { 'Cache-Control': versioned ? 'public, s-maxage=300, stale-while-revalidate=60' : 'public, s-maxage=15' } },
     );
-  } catch (error) {
-    console.error('Shop page request failed.', error instanceof Error ? error.message : error);
+  } catch {
+    console.error(JSON.stringify({ event: 'shop_listing_failed' }));
     return NextResponse.json(
       { error: 'Products are temporarily unavailable.' },
       { status: 503, headers: { 'Cache-Control': 'private, no-store' } },
