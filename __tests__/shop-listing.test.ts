@@ -45,15 +45,15 @@ describe('getShopListing', () => {
   beforeEach(() => {
     mocks.indexProducts.mockReset();
     mocks.window.mockReset();
-  mocks.productFindMany.mockReset().mockImplementation(async ({where}) =>
-    (await mocks.indexProducts()).filter((p: { id: string }) => where.id.in.includes(p.id)));
+    mocks.productFindMany.mockReset().mockImplementation(async ({ where }) =>
+      (await mocks.indexProducts()).filter((p: { id: string }) => where.id.in.includes(p.id)));
     mocks.queryRaw.mockReset().mockImplementation(async (sql: TemplateStringsArray) => {
-    if (sql[0].includes('WITH visible')) return [await mocks.window()];
-    if (!sql[0].includes('json_build_array')) return [];
-    return (await mocks.indexProducts()).map((p: ReturnType<typeof product>) => ({
-      ...p, colors: p.colorVariants.map(v => [v.colorNameEn, v.colorNameAr, v.colorHex]),
-    }));
-  });
+      if (sql[0].includes('WITH visible')) return [await mocks.window()];
+      if (!sql[0].includes('json_build_array')) return [];
+      return (await mocks.indexProducts()).map((p: ReturnType<typeof product>) => ({
+        ...p, colors: p.colorVariants.map(v => [v.colorNameEn, v.colorNameAr, v.colorHex]),
+      }));
+    });
   });
 
   it('returns one page of products with the full total and colour list', async () => {

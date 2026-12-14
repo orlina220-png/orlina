@@ -91,7 +91,7 @@ describe('store product variant projections', () => {
 
   it('passes unavailable variants through the shop listing query', async () => {
     mocks.queryRaw.mockImplementation(async (sql: TemplateStringsArray) =>
-      sql[0].includes('json_build_array') ? [{ id: 'product', colors: [] }] : []);
+      sql[0].includes('WITH visible') ? [{ ids: ['product'], total: 1, availableColors: [] }] : []);
     await ShopPage({ searchParams: Promise.resolve({}) });
 
     expect(mocks.productFindMany).toHaveBeenCalledTimes(1);
