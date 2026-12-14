@@ -74,7 +74,7 @@ describe('admin notifications API', () => {
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
       take: 30,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       select: expect.objectContaining({ id: true, isRead: true, createdAt: true }),
     }));
     expect(mocks.count).toHaveBeenCalledWith({ where: { isRead: false } });

@@ -5,7 +5,6 @@ import React, { useState, useRef, useTransition } from 'react';
 import { useRouter, useSearchParams, usePathname } from 'next/navigation';
 import { Search, Printer, ChevronLeft, ChevronRight, CheckCircle2, ShoppingBag, Check, MapPin, FileSpreadsheet, LoaderCircle } from 'lucide-react';
 import { OrderCard } from './OrderCard';
-import { AdminSelect } from './AdminSelect';
 import { OrderStatusSelect } from './OrderStatusSelect';
 import { OrderReports } from './OrderReports';
 import { useConfirm } from '@/components/ui/LuxuryConfirmModal';

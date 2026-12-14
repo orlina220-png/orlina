@@ -26,7 +26,7 @@ export const GET = withDatabaseDiagnostics('api.admin.notifications.GET', async 
     }
     const [notifications, unreadCount] = await prisma.$transaction([
       prisma.notification.findMany({
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 30,
         select: {
           id: true,

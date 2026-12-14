@@ -19,11 +19,25 @@ const thresholds = [[95, 'Immediate investigation'], [90, 'Critical warning'], [
 const status = thresholds.find(([percentThreshold]) => percent >= percentThreshold)?.[1] ?? 'Below warning threshold';
 console.log(`${status}. ${percent.toFixed(1)}% used. ${remainingMb.toFixed(0)} MB available until ${resetDate}.`);
 if (days) console.log(`Remaining budget averages ${(remainingMb / days).toFixed(1)} MB/day across ${days} calendar days.`);
+if (days) {
+  for (const rate of [35, 45]) {
+    const balance = remainingMb - rate * days;
+    console.log(`Scenario at ${rate} MB/day leaves ${balance.toFixed(1)} MB at reset (negative means a shortfall).`);
+  }
+}
 if (dailyMb.length) {
   const latest = dailyMb.at(-1);
-  if (latest > 50) console.log('Daily warning. The latest completed day used ' + latest.toFixed(1) + ' MB against a 50 MB warning threshold.');
+  if (latest > 45) console.log('Daily warning. The latest completed day used ' + latest.toFixed(1) + ' MB above the 45 MB target ceiling.');
   else if (latest > 35) console.log('The latest completed day used ' + latest.toFixed(1) + ' MB against a 35 MB target.');
   const average = dailyMb.reduce((sum, day) => sum + day, 0) / dailyMb.length;
   console.log(`${average.toFixed(1)} MB/day average across ${dailyMb.length} supplied daily totals.`);
+  if (average > 0) {
+    const hours = 24 * remainingMb / average;
+    const projected = new Date(Date.now() + hours * 3_600_000);
+    const format = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Cairo' });
+    console.log(hours >= days * 24
+      ? 'The supplied average fits the remaining calendar-day budget. Actual traffic may differ.'
+      : `At the supplied average, the current quota would run out around ${format.format(projected)} Cairo time if it did not reset.`);
+  }
   console.log(`At that pace: ${(average * 30 / 1000).toFixed(2)} GB per 30 days and ${(usedGb + average * days / 1000).toFixed(2)} GB by this reset.`);
 }
