@@ -10,8 +10,6 @@ import { DEFAULT_HERO_SLIDES, type SlideData } from '@/lib/hero-slides';
 import { offerDescription, offerHeadline, offerState, type Offer } from '@/lib/offers';
 import { fetchActiveOffers } from '@/lib/offers-client';
 
-const OFFER_REFRESH_MS = 5 * 60 * 1000;
-
 export function HeroSlider({ slides = [] }: { slides?: SlideData[] }) {
   const baseSlides = slides && slides.length > 0 ? slides : DEFAULT_HERO_SLIDES;
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -45,7 +43,7 @@ export function HeroSlider({ slides = [] }: { slides?: SlideData[] }) {
   const activeSlides = offerSlide ? [offerSlide, ...baseSlides] : baseSlides;
   const index = currentIdx % activeSlides.length;
 
-  // Watchdog timer: immediately drops the slide if the offer expires between polling cycles
+  // The local clock removes an expired slide without a network request.
   useEffect(() => {
     if (!featuredOffer) return;
     const timer = window.setInterval(() => {
@@ -56,33 +54,12 @@ export function HeroSlider({ slides = [] }: { slides?: SlideData[] }) {
     return () => window.clearInterval(timer);
   }, [featuredOffer]);
 
-  // Fetch active offers and poll periodically so that deactivated/expired offers disappear automatically
   useEffect(() => {
     let cancelled = false;
-    let lastFetch = 0;
-    const fetchActiveOffer = () => {
-      // Only refresh while the tab is visible, and at most every 5 minutes, to keep Vercel usage low.
-      if (document.visibilityState === 'hidden' || Date.now() - lastFetch < OFFER_REFRESH_MS) return;
-      lastFetch = Date.now();
-      // Shared with the offer popup: one offers request per page load.
-      fetchActiveOffers()
-        .then((offers) => {
-          if (!cancelled) {
-            const active = offers?.find(o => offerState(o) === 'ACTIVE') ?? null;
-            setFeaturedOffer(active);
-          }
-        })
-        .catch(() => {});
-    };
-
-    fetchActiveOffer();
-    const pollInterval = window.setInterval(fetchActiveOffer, OFFER_REFRESH_MS);
-    document.addEventListener('visibilitychange', fetchActiveOffer);
-    return () => {
-      cancelled = true;
-      window.clearInterval(pollInterval);
-      document.removeEventListener('visibilitychange', fetchActiveOffer);
-    };
+    void fetchActiveOffers().then(offers => {
+      if (!cancelled) setFeaturedOffer(offers?.find(offer => offerState(offer) === 'ACTIVE') ?? null);
+    });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {

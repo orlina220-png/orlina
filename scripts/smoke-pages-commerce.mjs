@@ -31,10 +31,11 @@ function json(body, headers = {}) {
 try {
   await db.adminUser.create({ data: { email, name: 'Synthetic admin', passwordHash: await bcrypt.hash(password, 12) } });
   const area = await db.shippingGovernorate.create({ data: { code: `test-${runId}`, nameEn: 'Test Area', nameAr: 'Test Area', shippingFee: 50 } });
+  const category = await db.category.create({ data: { slug: `staging-${runId}`, nameEn: `Test Category ${runId}`, nameAr: `Test Category ${runId}` } });
   const product = await db.product.create({
     data: {
       slug: `staging-${runId}`, nameEn: 'Synthetic Bag', nameAr: 'Synthetic Bag',
-      descriptionEn: '', descriptionAr: '', basePrice: 350,
+      descriptionEn: '', descriptionAr: '', basePrice: 350, categoryId: category.id,
       colorVariants: {
         create: [
           { colorNameEn: 'Rose', colorNameAr: 'Rose', colorHex: '#AA8888', sku: `A-${runId}`, stock: 5 },
@@ -47,6 +48,7 @@ try {
   const [variant, scarce] = product.colorVariants;
   const fixturePage = await request(`/product/${product.slug}`, 200);
   assert.match(await fixturePage.text(), /Synthetic Bag/);
+  assert.equal(fixturePage.headers.getSetCookie().some(value => value.startsWith('orlina_access=')), false);
 
   const locked = await request('/admin', 307);
   assert.match(locked.headers.get('location') ?? '', /\/admin\/login$/);
@@ -59,6 +61,12 @@ try {
   assert.match(dashboard.headers.get('cache-control') ?? '', /private.*no-store/i);
   await dashboard.body.cancel();
   console.log('Admin authentication, browser cookie, and private dashboard passed.');
+  const adminHeaders = { Cookie: cookie.split(';')[0] };
+  await request('/api/admin/products/list', 401);
+  const listing = await (await request(`/api/admin/products/list?q=${product.slug}`, 200, { headers: adminHeaders })).json();
+  assert.equal(listing.products[0]?.id, product.id);
+  const picker = await (await request(`/api/admin/orders/catalog?q=${variant.sku}`, 200, { headers: adminHeaders })).json();
+  assert.equal(picker.products[0]?.id, product.id);
 
   const orderInput = {
     fullName: name,
@@ -81,6 +89,8 @@ try {
   assert.equal(retry.orderNumber, ordered.orderNumber);
   const tracking = await (await request(`/track?order=${ordered.orderNumber}&token=${ordered.trackingToken}`, 200)).text();
   assert.ok(tracking.includes(name));
+  const wrongTracking = await (await request(`/track?order=${ordered.orderNumber}&token=invalid`, 200)).text();
+  assert.equal(wrongTracking.includes(name), false);
   assert.equal((await db.productColorVariant.findUniqueOrThrow({ where: { id: variant.id } })).stock, 4);
   console.log('Quote, cash order, replay, inventory, and tracking passed.');
 
@@ -94,14 +104,35 @@ try {
   };
   await request('/api/orders/create', 200, json(prepaid));
   await request('/api/orders/create', 409, json({ ...prepaid, idempotencyKey: `reuse-${runId}` }));
+  const proof = await db.paymentProof.findUniqueOrThrow({ where: { uploadToken }, select: { id: true, filePath: true, fileData: true } });
+  assert.match(proof.filePath, /^proofs\//);
+  assert.equal(proof.fileData, null);
+  await request(`/api/proof/view/${proof.id}`, 401);
+  const proofView = await request(`/api/proof/view/${proof.id}`, 200, { headers: adminHeaders });
+  assert.match(proofView.headers.get('Cache-Control') ?? '', /private.*no-store/);
+  assert.deepEqual(Buffer.from(await proofView.arrayBuffer()), image);
   console.log('Synthetic prepaid order and single-use payment proof passed.');
 
+  const shopSlice = `/api/shop/products?category=${category.slug}`;
+  const beforeRace = await (await request(shopSlice, 200)).json();
+  assert.equal(beforeRace.products[0]?.colorVariants.find(item => item.id === scarce.id)?.stock, 1);
   const races = await Promise.all(['a', 'b'].map((key) => request('/api/orders/create', undefined, json({
     ...orderInput, items: [{ colorVariantId: scarce.id, quantity: 1 }], idempotencyKey: `stock-${runId}-${key}`,
   }))));
   assert.deepEqual(races.map(({ status }) => status).sort(), [200, 409]);
   assert.equal((await db.productColorVariant.findUniqueOrThrow({ where: { id: scarce.id } })).stock, 0);
+  const afterRace = await (await request(shopSlice, 200)).json();
+  assert.equal(afterRace.products[0]?.colorVariants.find(item => item.id === scarce.id)?.stock, 0);
   console.log('Concurrent checkout reserved the final unit once.');
+
+  await request('/api/admin/products/bulk', 200, json({ ids: [product.id], action: 'apply-offer', percentage: 10 }, adminHeaders));
+  const discounted = await (await request(`/product/${product.slug}`, 200)).text();
+  assert.match(discounted, /"price":315/);
+  await request(`/api/admin/categories/${category.id}`, 200, {
+    ...json({ nameEn: `Updated Category ${runId}`, nameAr: `Updated Category ${runId}` }, adminHeaders), method: 'PATCH',
+  });
+  assert.match(await (await request(`/product/${product.slug}`, 200)).text(), new RegExp(`Updated Category ${runId}`));
+  console.log('Product price and category mutations invalidated cached product data.');
 } finally {
   await db.$disconnect();
 }

@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useMemo, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState, useEffect, type FormEvent } from 'react';
+import type { AdminCatalogResult } from '@/lib/admin-catalog';
 import Link from '@/components/ui/IntentLink';
 import Image from 'next/image';
 import { AdminButton } from './AdminButton';
@@ -59,7 +59,7 @@ export interface CatalogProduct {
   isBestSeller: boolean;
   category: { id?: string; nameEn: string; nameAr?: string; slug?: string } | null;
   images: { url: string; isMain: boolean }[];
-  orderItems: { quantity: number }[];
+  pendingRestock: number;
   _count?: { orderItems: number };
   colorVariants: CatalogVariant[];
   createdAt?: Date | string;
@@ -82,26 +82,55 @@ const MAX_BULK_SELECTION = 100;
 const OFFER_PRESETS = [10, 15, 20, 25, 30, 50];
 
 export function AdminCatalog({
-  products: initialProducts,
+  initialCatalog,
   maxProducts,
   categories = [],
 }: {
-  products: CatalogProduct[];
-  activeCount: number;
+  initialCatalog: AdminCatalogResult;
   maxProducts: number | null;
   categories?: CatalogCategoryOption[];
 }) {
-  const router = useRouter();
   const { confirm } = useConfirm();
 
   // Primary filtering and view states
-  const [products, setProducts] = useState<CatalogProduct[]>(initialProducts);
+  const [products, setProducts] = useState<CatalogProduct[]>(initialCatalog.products);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<CatalogStatus>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [stockFilter, setStockFilter] = useState<StockFilter>('all');
   const [sortBy, setSortBy] = useState<SortOption>('newest');
   const [viewMode, setViewMode] = useState<ViewMode>('table');
+  const [results, setResults] = useState(initialCatalog);
+  const [revision, setRevision] = useState(0);
+  const [pageSelection, setPageSelection] = useState({ filter: '', page: 1 });
+  const [catalogError, setCatalogError] = useState('');
+  const filter = new URLSearchParams({ q: query.trim(), status, category: selectedCategory, stock: stockFilter, sort: sortBy }).toString();
+  const page = pageSelection.filter === filter ? pageSelection.page : 1;
+  const request = `${filter}&page=${page}`;
+  const isInitial = revision === 0 && pageSelection.page === 1 && query.trim() === '' && status === 'all' &&
+    selectedCategory === 'all' && stockFilter === 'all' && sortBy === 'newest';
+
+  useEffect(() => {
+    if (isInitial) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/admin/products/list?${request}`, { signal: controller.signal });
+        if (!response.ok) throw new Error('Could not load products.');
+        const data: AdminCatalogResult = await response.json();
+        if (controller.signal.aborted) return;
+        const lastPage = Math.max(1, Math.ceil(data.total / data.pageSize));
+        if (page > lastPage) { setPageSelection({ filter, page: lastPage }); return; }
+        setResults(data);
+        setProducts(data.products);
+        setCatalogError('');
+      } catch {
+        if (!controller.signal.aborted) setCatalogError('Could not load products.');
+      }
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [filter, isInitial, page, request, revision]);
+
 
   // Bulk and interactive states
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -130,133 +159,11 @@ export function AdminCatalog({
     }, 4000);
   }
 
-  // Pre-calculated stats for the top KPI dashboard
-  const stats = useMemo(() => {
-    let active = 0;
-    let draft = 0;
-    let offer = 0;
-    let archived = 0;
-    let lowOrZeroStock = 0;
-    let totalStockUnits = 0;
-
-    for (const p of products) {
-      const isLive = p.isPublished && !p.isArchived;
-      if (p.isArchived) archived++;
-      else if (isLive) active++;
-      else draft++;
-
-      if (p.discountPrice !== null && p.discountPrice < p.basePrice) {
-        offer++;
-      }
-
-      const pStock = p.colorVariants.reduce((sum, v) => sum + v.stock, 0);
-      totalStockUnits += pStock;
-      if (pStock <= 5) {
-        lowOrZeroStock++;
-      }
-    }
-
-    return {
-      total: products.length,
-      active,
-      draft,
-      offer,
-      archived,
-      lowOrZeroStock,
-      totalStockUnits,
-    };
-  }, [products]);
-
-  // Filtering & Sorting pipeline
-  const filteredAndSortedProducts = useMemo(() => {
-    const search = query.trim().toLowerCase();
-
-    const filtered = products.filter((product) => {
-      // 1. Text Search
-      if (search) {
-        const matchesNameEn = product.nameEn.toLowerCase().includes(search);
-        const matchesNameAr = product.nameAr.toLowerCase().includes(search);
-        const matchesSlug = product.slug.toLowerCase().includes(search);
-        const matchesCategory =
-          product.category?.nameEn?.toLowerCase().includes(search) ||
-          product.category?.nameAr?.toLowerCase().includes(search);
-        const matchesSku = product.colorVariants.some((v) => v.sku.toLowerCase().includes(search));
-        const matchesVariantColor = product.colorVariants.some(
-          (v) =>
-            v.colorNameEn.toLowerCase().includes(search) ||
-            (v.colorNameAr && v.colorNameAr.toLowerCase().includes(search))
-        );
-
-        if (!matchesNameEn && !matchesNameAr && !matchesSlug && !matchesCategory && !matchesSku && !matchesVariantColor) {
-          return false;
-        }
-      }
-
-      // 2. Status Tab
-      const isLive = product.isPublished && !product.isArchived;
-      if (status === 'active' && !isLive) return false;
-      if (status === 'draft' && (product.isPublished || product.isArchived)) return false;
-      if (status === 'offer' && !(product.discountPrice !== null && product.discountPrice < product.basePrice))
-        return false;
-      if (status === 'archived' && !product.isArchived) return false;
-
-      // 3. Category Filter
-      if (selectedCategory !== 'all') {
-        const catMatch = product.category?.id === selectedCategory || product.category?.nameEn === selectedCategory;
-        if (!catMatch) return false;
-      }
-
-      // 4. Stock Filter
-      const totalStock = product.colorVariants.reduce((sum, v) => sum + v.stock, 0);
-      const pendingRestock = product.orderItems.reduce((sum, item) => sum + item.quantity, 0);
-
-      if (stockFilter === 'in_stock' && totalStock <= 5) return false;
-      if (stockFilter === 'low_stock' && (totalStock === 0 || totalStock > 5)) return false;
-      if (stockFilter === 'out_of_stock' && totalStock > 0) return false;
-      if (stockFilter === 'pending_restock' && pendingRestock === 0) return false;
-
-      return true;
-    });
-
-    // Sorting
-    return filtered.sort((a, b) => {
-      const aPrice = a.discountPrice ?? a.basePrice;
-      const bPrice = b.discountPrice ?? b.basePrice;
-      const aStock = a.colorVariants.reduce((s, v) => s + v.stock, 0);
-      const bStock = b.colorVariants.reduce((s, v) => s + v.stock, 0);
-
-      switch (sortBy) {
-        case 'newest': {
-          const aTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-          const bTime = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-          return bTime - aTime;
-        }
-        case 'oldest': {
-          const aTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-          const bTime = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-          return aTime - bTime;
-        }
-        case 'price_asc':
-          return aPrice - bPrice;
-        case 'price_desc':
-          return bPrice - aPrice;
-        case 'stock_asc':
-          return aStock - bStock;
-        case 'stock_desc':
-          return bStock - aStock;
-        case 'name_asc':
-          return a.nameEn.localeCompare(b.nameEn);
-        default:
-          return 0;
-      }
-    });
-  }, [products, query, status, selectedCategory, stockFilter, sortBy]);
-
-  const pagedProducts = filteredAndSortedProducts;
-
-  const allFilteredSelected =
-    filteredAndSortedProducts.length > 0 &&
-    filteredAndSortedProducts.every((product) => selectedIds.includes(product.id));
+  const stats = isInitial ? initialCatalog.summary : results.summary;
+  const pageResults = isInitial ? initialCatalog : results;
+  const pagedProducts = isInitial ? initialCatalog.products : products;
+  const allFilteredSelected = pagedProducts.length > 0 && pageResults.total <= selectedIds.length &&
+    pagedProducts.every(product => selectedIds.includes(product.id));
 
   // Selection handlers
   function toggleSelection(id: string) {
@@ -270,18 +177,21 @@ export function AdminCatalog({
     setBulkError('');
   }
 
-  function toggleAllFiltered() {
-    if (allFilteredSelected) {
-      setSelectedIds((prev) => prev.filter((id) => !filteredAndSortedProducts.some((p) => p.id === id)));
-    } else {
-      const next = Array.from(new Set([...selectedIds, ...filteredAndSortedProducts.map((p) => p.id)]));
-      if (next.length > MAX_BULK_SELECTION) {
-        setBulkError(`Select up to ${MAX_BULK_SELECTION} products at a time.`);
-        return;
-      }
+  async function toggleAllFiltered() {
+    try {
+      const response = await fetch(`/api/admin/products/list?${filter}&ids=1`);
+      if (!response.ok) throw new Error('Could not select the filtered products.');
+      const { ids, total }: { ids: string[]; total: number } = await response.json();
+      const filtered = new Set(ids);
+      const next = ids.every(id => selectedIds.includes(id))
+        ? selectedIds.filter(id => !filtered.has(id))
+        : Array.from(new Set([...selectedIds, ...ids]));
+      if (total > MAX_BULK_SELECTION || next.length > MAX_BULK_SELECTION) throw new Error(`Select up to ${MAX_BULK_SELECTION} products at a time.`);
       setSelectedIds(next);
+      setBulkError('');
+    } catch (error) {
+      setBulkError(error instanceof Error ? error.message : 'Could not select the filtered products.');
     }
-    setBulkError('');
   }
 
   // Bulk / Single update operations
@@ -335,7 +245,7 @@ export function AdminCatalog({
           : `Removed discount from ${targetIds.length} products`;
 
       showToast(actionText, 'success');
-      router.refresh();
+      setRevision(value => value + 1);
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Could not update products.';
       setBulkError(msg);
@@ -364,7 +274,7 @@ export function AdminCatalog({
 
   // Restock cancelled items
   async function restockProduct(product: CatalogProduct) {
-    const quantity = product.orderItems.reduce((sum, item) => sum + item.quantity, 0);
+    const quantity = product.pendingRestock;
     if (!quantity || restockStates[product.id]?.loading) return;
 
     const confirmed = await confirm({
@@ -394,7 +304,7 @@ export function AdminCatalog({
       }));
 
       showToast(`Restocked ${quantity} items for ${product.nameEn}`, 'success');
-      router.refresh();
+      setRevision(value => value + 1);
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Could not restock cancelled items.';
       setRestockStates((prev) => ({
@@ -428,7 +338,7 @@ export function AdminCatalog({
       setDeleteDialogOpen(false);
       setProductToDelete(null);
       setSelectedIds((prev) => prev.filter((id) => id !== productToDelete.id));
-      router.refresh();
+      setRevision(value => value + 1);
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Failed to delete product', 'error');
     } finally {
@@ -753,7 +663,7 @@ export function AdminCatalog({
               <span className="text-[#80606B] font-medium hidden sm:inline">Category:</span>
               <AdminSelect value={selectedCategory} onChange={setSelectedCategory} label="Filter by category" compact searchable options={[
                 { value: 'all', label: 'All categories', detail: String(stats.total) },
-                ...categories.map(cat => ({ value: cat.id, label: cat.nameEn, description: cat.nameAr, detail: String(products.filter(p => p.category?.id === cat.id || p.category?.nameEn === cat.nameEn).length) })),
+                ...categories.map(cat => ({ value: cat.id, label: cat.nameEn, description: cat.nameAr, detail: String(pageResults.categoryCounts[cat.id] ?? 0) })),
               ]} />
             </div>
 
@@ -857,7 +767,7 @@ export function AdminCatalog({
                       aria-label="Select all visible products"
                       checked={allFilteredSelected}
                       onChange={toggleAllFiltered}
-                      disabled={!filteredAndSortedProducts.length || bulkBusy}
+                      disabled={!pagedProducts.length || bulkBusy}
                       className="w-4 h-4 rounded border-gray-300 text-[#532735] focus:ring-[#532735] cursor-pointer"
                     />
                   </th>
@@ -893,7 +803,7 @@ export function AdminCatalog({
                   const restockState = restockStates[product.id];
                   const pendingRestock = restockState?.complete
                     ? 0
-                    : product.orderItems.reduce((sum, item) => sum + item.quantity, 0);
+                    : product.pendingRestock;
                   const isExpanded = expandedId === product.id;
 
                   // Discount percentage calculation
@@ -1377,7 +1287,7 @@ export function AdminCatalog({
         )}
 
         {/* Empty State */}
-        {filteredAndSortedProducts.length === 0 && (
+        {pagedProducts.length === 0 && (
           <div className="py-16 px-6 text-center text-xs">
             <div className="w-12 h-12 rounded-full bg-[#F4E8EC] text-[#532735] flex items-center justify-center mx-auto mb-3">
               <Package size={24} />
@@ -1411,11 +1321,13 @@ export function AdminCatalog({
           </div>
         )}
 
-        {/* Catalog result count */}
-        {filteredAndSortedProducts.length > 0 && (
-          <div className="p-4 border-t border-[#E9D9DE] bg-[#FCF7F8]/40 text-xs text-[#80606B]">
-            Showing all <strong className="text-[#532735]">{filteredAndSortedProducts.length}</strong> pieces
-          </div>
+        {catalogError && <div className="p-4 text-sm" role="alert">{catalogError} <button type="button" className="text-link" onClick={() => setRevision(value => value + 1)}>Retry</button></div>}
+        {pageResults.total > 0 && (
+          <nav aria-label="Catalog pages" className="flex items-center justify-between p-4 border-t border-[#E9D9DE] text-xs text-[#80606B]">
+            <button type="button" className="order-outline-button" disabled={page <= 1} onClick={() => setPageSelection({ filter, page: page - 1 })}>Previous</button>
+            <span>Page {pageResults.page} of {Math.ceil(pageResults.total / pageResults.pageSize)} ? {pageResults.total} pieces</span>
+            <button type="button" className="order-outline-button" disabled={page * pageResults.pageSize >= pageResults.total} onClick={() => setPageSelection({ filter, page: page + 1 })}>Next</button>
+          </nav>
         )}
       </section>
 

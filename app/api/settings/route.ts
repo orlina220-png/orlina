@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
+import { PUBLIC_SETTINGS_TAG, readPublicData } from '@/lib/public-cache';
 
 const publicSettingKeys = [
   'social_whatsapp_number',
@@ -16,10 +17,10 @@ const publicSettingKeys = [
 
 async function getPublicSettings() {
   try {
-    const settings = await prisma.siteSetting.findMany({
+    const settings = await readPublicData('public-settings', [PUBLIC_SETTINGS_TAG], 1800, () => prisma.siteSetting.findMany({
       where: { key: { in: publicSettingKeys } },
       select: { key: true, value: true },
-    });
+    }));
     const settingsMap = settings.reduce((acc, s) => {
       acc[s.key] = s.value;
       return acc;
@@ -40,7 +41,7 @@ async function getPublicSettings() {
 
     return NextResponse.json(publicSettings, {
       headers: {
-        'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+        'Cache-Control': 'public, s-maxage=300',
       },
     });
   } catch (error) {
@@ -56,7 +57,7 @@ async function getPublicSettings() {
       social_tiktok_url: '',
       social_tiktok_enabled: 'true',
       concierge_phone: '01271188308',
-    });
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
   }
 }
 

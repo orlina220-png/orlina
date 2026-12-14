@@ -38,25 +38,50 @@ function ProductPhoto({ url, name }: { url: string | null; name: string }) {
   return <div className="order-line-photo">{url ? <Image src={url} alt={name} fill sizes="72px" className="object-cover" /> : <Package size={25} />}</div>;
 }
 
-function ProductPicker({ catalog, onSelect, onClose, replacing }: { catalog: OrderCatalogProduct[]; onSelect: (product: OrderCatalogProduct, variantId: string) => void; onClose: () => void; replacing: boolean }) {
+function ProductPicker({ onSelect, onClose, replacing }: { onSelect: (product: OrderCatalogProduct, variantId: string) => void; onClose: () => void; replacing: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [results, setResults] = useState<{ key: string; page: number; products: OrderCatalogProduct[]; hasMore: boolean; error: boolean }>({ key: '', page: 0, products: [], hasMore: false, error: false });
+  const [retry, setRetry] = useState(0);
+  const key = query.trim();
+  const products = results.key === key ? results.products : [];
+  const loading = results.key !== key || results.page !== page;
   useEffect(() => { const element = dialog.current; element?.showModal(); return () => element?.close(); }, []);
-  const products = catalog.filter(product => product.isPublished && !product.isArchived && `${product.nameEn} ${product.nameAr} ${product.colorVariants.map(v => v.sku).join(' ')}`.toLowerCase().includes(query.toLowerCase()));
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/admin/orders/catalog?${new URLSearchParams({ q: key, page: String(page) })}`, { signal: controller.signal });
+        if (!response.ok) throw new Error('Catalog unavailable');
+        const data: { products: OrderCatalogProduct[]; hasMore: boolean } = await response.json();
+        if (!controller.signal.aborted) setResults(previous => ({ ...data, key, page, error: false,
+          products: page > 1 && previous.key === key ? [...previous.products, ...data.products] : data.products }));
+      } catch {
+        if (!controller.signal.aborted) setResults(previous => ({ key, page, error: true, products: previous.key === key ? previous.products : [], hasMore: false }));
+      }
+    }, key ? 250 : 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [key, page, retry]);
   return <dialog ref={dialog} className="order-product-picker" onCancel={onClose} onClick={event => { if (event.target === event.currentTarget) onClose(); }} aria-labelledby="order-picker-title">
     <div className="order-picker-heading"><div><span className="order-eyebrow">THE COLLECTION</span><h2 id="order-picker-title">{replacing ? 'Replace product' : 'Add to this order'}</h2></div><button type="button" onClick={onClose} aria-label="Close product picker"><X size={22} /></button></div>
-    <label className="order-picker-search"><Search size={18} /><input autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder="Search products or SKU…" aria-label="Search products" /></label>
+    <label className="order-picker-search"><Search size={18} /><input autoFocus value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} placeholder="Search products or SKU…" aria-label="Search products" /></label>
     <div className="order-picker-results">{products.map(product => <div className="order-picker-product" key={product.id}>
       <ProductPhoto url={(product.images.find(image => image.isMain) ?? product.images[0])?.url ?? null} name={product.nameEn} />
       <div><h3>{product.nameEn}</h3><p>{product.nameAr}</p><div className="order-picker-colours">{product.colorVariants.filter(variant => variant.isAvailable).map(variant => <button type="button" key={variant.id} disabled={variant.stock < 1} onClick={() => onSelect(product, variant.id)}><i style={productColorSwatchStyle(variant.colorNameEn || variant.colorNameAr, variant.colorHex)} /><span>{variant.colorNameEn}</span><small>{variant.stock > 0 ? `${variant.stock} left` : 'Sold out'}</small><Plus size={14} /></button>)}</div></div>
-    </div>)}{products.length === 0 && <p className="order-picker-empty">No products found. Try another name or SKU.</p>}</div>
+    </div>)}{loading && <p role="status" className="order-picker-empty">Loading products…</p>}
+      {!loading && results.error && <button className="order-outline-button" type="button" onClick={() => setRetry(value => value + 1)}>Retry product search</button>}
+      {!loading && !results.error && products.length === 0 && <p className="order-picker-empty">No products found. Try another name or SKU.</p>}
+      {!loading && results.hasMore && <button className="order-outline-button" type="button" onClick={() => setPage(value => value + 1)}>Load more products</button>}
+    </div>
   </dialog>;
 }
 
-export function OrderReviewClient({ order: initialOrder, catalog, governorates }: Props) {
+export function OrderReviewClient({ order: initialOrder, catalog: initialCatalog, governorates }: Props) {
   const router = useRouter();
   const { confirm } = useConfirm();
   const [order, setOrder] = useState(initialOrder);
+  const [catalog, setCatalog] = useState(initialCatalog);
   const [fields, setFields] = useState(() => customerFields(initialOrder));
   const [lines, setLines] = useState(() => initialLines(initialOrder));
   const [picker, setPicker] = useState<{ replaceKey?: string } | null>(null);
@@ -75,6 +100,7 @@ export function OrderReviewClient({ order: initialOrder, catalog, governorates }
   }
   function changeLine(key: string, update: Partial<OrderLineDraft>) { setLines(previous => previous.map(item => item.key === key ? { ...item, ...update } : item)); setMessage(''); }
   function selectProduct(product: OrderCatalogProduct, variantId: string) {
+    setCatalog(previous => [...previous.filter(item => item.id !== product.id), product]);
     const next = productLine(product, variantId);
     if (picker?.replaceKey) changeLine(picker.replaceKey, next);
     else setLines(previous => [...previous, { ...next, key: crypto.randomUUID() }]);
@@ -199,6 +225,6 @@ export function OrderReviewClient({ order: initialOrder, catalog, governorates }
       </fieldset>
     </form>
     <OrderPaymentReview order={order} disabled={dirty || saving} />
-    {picker && <ProductPicker catalog={catalog} replacing={!!picker.replaceKey} onSelect={selectProduct} onClose={() => setPicker(null)} />}
+    {picker && <ProductPicker replacing={!!picker.replaceKey} onSelect={selectProduct} onClose={() => setPicker(null)} />}
   </div>;
 }

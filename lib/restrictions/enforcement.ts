@@ -139,34 +139,6 @@ export async function checkRestrictions(subject: RestrictionSubject, scopes: rea
   }
 }
 
-const SITE_PRESENCE_TTL_MS = 5_000;
-let sitePresence: { at: number; value: Promise<boolean> } | null = null;
-
-/**
- * Whether any full-website restriction is active at all, remembered for 5 seconds per server
- * instance. Only for opportunistic checks (the cart quote handing out the access marker), so the
- * common case of no website blocks costs at most one tiny indexed query per instance every 5
- * seconds, and only while cart traffic arrives, instead of one per request. The instance that saves
- * a restriction forgets the memo at once; other instances notice within 5 seconds. A stale "yes"
- * after a lift only costs one extra authoritative check. Never used for orders, payments or the
- * access check, which always read the database. Errors count as "yes" so the caller still runs
- * its own check.
- */
-export function anyActiveSiteRestriction(now = Date.now()): Promise<boolean> {
-  if (sitePresence && now - sitePresence.at < SITE_PRESENCE_TTL_MS) return sitePresence.value;
-  const value = prisma.customerRestriction
-    .findFirst({ where: { scope: 'SITE', ...activeRestrictionWhere(new Date(now)) }, select: { id: true } })
-    .then((row) => Boolean(row))
-    .catch((error) => !tableMissing(error));
-  sitePresence = { at: now, value };
-  return value;
-}
-
-/** Called after an admin creates or changes a restriction, so this instance notices at once. */
-export function forgetSiteRestrictionPresence() {
-  sitePresence = null;
-}
-
 /** Serializes this transaction with restriction changes for the same phone numbers. */
 export async function lockRestrictionSubject(tx: Pick<DbTransaction, '$executeRaw'>, lockKeys: string[]) {
   for (const key of [...lockKeys].sort()) {

@@ -28,14 +28,14 @@ async function AdminOrdersPage({ searchParams }: Props) {
   const { search, status, gov, productId, sort, page } = await searchParams;
 
   const pageSize = 100; // 100 orders per page as requested by user
-  const currentPage = Math.max(1, parseInt(page || '1', 10));
+  const currentPage = Math.min(5000, Math.max(1, Number.parseInt(page || '1', 10) || 1));
   const skip = (currentPage - 1) * pageSize;
 
   const where: Prisma.OrderWhereInput = {};
 
   // 1. Text Search Filter
   if (search && search.trim()) {
-    const q = search.trim();
+    const q = search.trim().slice(0, 120);
     where.OR = [
       { orderNumber: { contains: q } },
       { customerName: { contains: q } },
@@ -92,12 +92,19 @@ async function AdminOrdersPage({ searchParams }: Props) {
     // Paginated orders (100 per page)
     prisma.order.findMany({
       where,
-      include: {
+      select: {
+        id: true, orderNumber: true, customerName: true, primaryPhone: true, secondaryPhone: true, email: true,
+        governorateCode: true, governorateNameEn: true, governorateNameAr: true, city: true, streetAddress: true,
+        buildingDetails: true, deliveryNotes: true, orderStatus: true, paymentStatus: true, paymentMethod: true,
+        subtotal: true, discountTotal: true, shippingFee: true, finalTotal: true,
+        requiredDeposit: true, verifiedDeposit: true, remainingDue: true, createdAt: true, updatedAt: true,
         whatsAppConfirmation: {
           select: { consentAt: true, consentRevokedAt: true, consentPhone: true, responseStatus: true },
         },
         items: {
-          include: {
+          select: {
+            id: true, productNameEn: true, productNameAr: true, colorNameEn: true, colorNameAr: true,
+            colorHex: true, sku: true, unitPrice: true, quantity: true, subtotal: true, productImage: true,
             product: {
               select: {
                 id: true,
@@ -116,7 +123,7 @@ async function AdminOrdersPage({ searchParams }: Props) {
           },
         },
       },
-      orderBy,
+      orderBy: [orderBy, { id: 'asc' }],
       take: pageSize,
       skip,
     }),

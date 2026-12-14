@@ -1,6 +1,7 @@
 import { Suspense } from 'react';
 import type { Metadata, Viewport } from 'next';
 import { connection } from 'next/server';
+import { getStoreCategories } from '@/lib/store-catalog';
 import { NavigationProgress } from '@/components/layout/NavigationProgress';
 import { Manrope, Cormorant_Garamond, IBM_Plex_Sans_Arabic } from 'next/font/google';
 import './globals.css';
@@ -13,11 +14,6 @@ import { WishlistProvider } from '@/lib/wishlist-context';
 import { getShippingPolicy } from '@/lib/shipping-policy-server';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
 import { ShippingPolicyProvider } from '@/lib/shipping-policy-context';
-import { prisma } from '@/lib/prisma';
-import { unstable_cache } from 'next/cache';
-import { STORE_CACHE_SECONDS, STORE_CATALOG_TAG } from '@/lib/catalog-cache';
-import type { CategoryItem } from '@/components/home/ShopByCategorySection';
-import { isVideoMediaUrl } from '@/lib/media';
 import { MetaPixelProvider } from '@/components/analytics/MetaPixelProvider';
 import { META_CONSENT_REQUIRED, META_PIXEL_ID, isValidPixelId } from '@/lib/analytics/meta-config';
 import { isMetaCapiConfigured } from '@/lib/analytics/meta-capi';
@@ -96,46 +92,6 @@ export const metadata: Metadata = {
     ? { other: { 'facebook-domain-verification': metaDomainVerification } }
     : {}),
 };
-
-// The category menu renders on every page, including dynamic ones (/shop, checkout, tracking).
-// Cache it across requests; admin product/category edits clear it via revalidateStoreCatalog().
-const getStoreCategories = unstable_cache(async (): Promise<CategoryItem[]> => {
-  const categories = await prisma.category.findMany({
-    where: {
-      isActive: true,
-      products: { some: { isPublished: true, isArchived: false } },
-    },
-    select: {
-      id: true,
-      slug: true,
-      nameEn: true,
-      nameAr: true,
-      imageUrl: true,
-      products: {
-        where: { isPublished: true, isArchived: false },
-        select: {
-          images: {
-            orderBy: [{ isMain: 'desc' }, { displayOrder: 'asc' }],
-            take: 4,
-            select: { url: true },
-          },
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 8,
-      },
-    },
-    orderBy: { displayOrder: 'asc' },
-  });
-  return categories.map((category) => ({
-    id: category.id,
-    slug: category.slug,
-    nameEn: category.nameEn,
-    nameAr: category.nameAr,
-    imageUrl: category.imageUrl || category.products
-      .flatMap((product) => product.images)
-      .find((image) => !isVideoMediaUrl(image.url))?.url || null,
-  }));
-}, ['store-categories-v1'], { revalidate: STORE_CACHE_SECONDS, tags: [STORE_CATALOG_TAG] });
 
 async function RootLayout({
   children,

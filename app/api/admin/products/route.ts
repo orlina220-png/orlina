@@ -143,7 +143,7 @@ export async function POST(req: NextRequest) {
       return created;
     });
 
-    revalidatePath('/'); revalidatePath('/shop'); revalidateStoreCatalog();
+    revalidatePath('/'); revalidatePath('/shop'); revalidateStoreCatalog([finalSlug]);
     return NextResponse.json({ success: true, product });
   } catch (err: unknown) {
     if (err instanceof ProductMediaError) return NextResponse.json({ error: err.message }, { status: 400 });

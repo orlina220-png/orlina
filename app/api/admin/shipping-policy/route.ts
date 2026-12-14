@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { revalidatePath, revalidateTag } from 'next/cache';
+import { revalidatePath } from 'next/cache';
+import { invalidatePublicData } from '@/lib/public-cache';
 import { z } from 'zod';
 import { getAdminSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
@@ -68,7 +69,7 @@ export async function PUT(request: NextRequest) {
       return tx.siteSetting.findUniqueOrThrow({ where: { key: SHIPPING_POLICY_KEY } });
     });
 
-    revalidateTag(SHIPPING_POLICY_CACHE_TAG, { expire: 0 });
+    invalidatePublicData(SHIPPING_POLICY_CACHE_TAG);
     revalidatePath('/shipping-policy');
     revalidatePath('/product/[slug]', 'page');
     return NextResponse.json({ success: true, policy, revision: nextRevision, updatedAt: record.updatedAt.toISOString() });

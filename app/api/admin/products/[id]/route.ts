@@ -113,7 +113,7 @@ export async function PUT(
       });
     });
 
-    revalidatePath('/'); revalidatePath('/shop'); revalidatePath('/product/' + existing.slug); revalidateStoreCatalog();
+    revalidatePath('/'); revalidatePath('/shop'); revalidatePath('/product/' + existing.slug); revalidateStoreCatalog([existing.slug]);
     return NextResponse.json({ success: true, message: 'Product updated successfully' });
   } catch (err: unknown) {
     if (err instanceof ProductMediaError) return NextResponse.json({ error: err.message }, { status: 400 });
@@ -129,7 +129,7 @@ function revalidateRemovedProduct(slug: string) {
   revalidatePath('/shop');
   revalidatePath('/wishlist');
   revalidatePath(`/product/${slug}`);
-  revalidateStoreCatalog();
+  revalidateStoreCatalog([slug]);
 }
 
 export async function DELETE(

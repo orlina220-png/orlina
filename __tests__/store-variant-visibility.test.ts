@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
   productFindMany: vi.fn(),
   productFindUnique: vi.fn(),
   heroSlideFindMany: vi.fn(),
-  categoryFindMany: vi.fn(),
+  queryRaw: vi.fn(),
   transaction: vi.fn(),
 }));
 
@@ -12,7 +12,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     product: { findMany: mocks.productFindMany, findUnique: mocks.productFindUnique },
     heroSlide: { findMany: mocks.heroSlideFindMany },
-    category: { findMany: mocks.categoryFindMany },
+    $queryRaw: mocks.queryRaw,
     $transaction: mocks.transaction,
   },
 }));
@@ -48,7 +48,7 @@ beforeEach(() => {
     images: [],
   });
   mocks.heroSlideFindMany.mockResolvedValue([]);
-  mocks.categoryFindMany.mockResolvedValue([]);
+  mocks.queryRaw.mockResolvedValue([]);
   mocks.transaction.mockImplementation((queries: Promise<unknown>[]) => Promise.all(queries));
 });
 
@@ -81,22 +81,16 @@ describe('store product variant projections', () => {
   });
 
   it('passes unavailable variants through the shop listing query', async () => {
+    mocks.productFindMany.mockResolvedValueOnce([{ id: 'product', colorVariants: [] }]);
     await ShopPage({ searchParams: Promise.resolve({}) });
 
-    expect(mocks.productFindMany).toHaveBeenCalledTimes(1);
-    expectUnavailableVariantsIncluded(mocks.productFindMany.mock.calls[0][0].select);
+    expect(mocks.productFindMany).toHaveBeenCalledTimes(2);
+    expectUnavailableVariantsIncluded(mocks.productFindMany.mock.calls[1][0].select);
   });
 
   it('passes unavailable variants through the product detail query', async () => {
     await ProductPage({ params: Promise.resolve({ slug: 'product' }) });
 
-    expect(mocks.productFindUnique).toHaveBeenCalledWith(expect.objectContaining({
-      include: expect.objectContaining({
-        colorVariants: expect.objectContaining({
-          orderBy: { displayOrder: 'asc' },
-        }),
-      }),
-    }));
-    expect(mocks.productFindUnique.mock.calls[0][0].include.colorVariants).not.toHaveProperty('where');
+    expectUnavailableVariantsIncluded(mocks.productFindUnique.mock.calls[0][0].select);
   });
 });

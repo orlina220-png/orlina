@@ -1,14 +1,16 @@
 import { connection, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { STORE_CATALOG_TAG } from '@/lib/catalog-cache';
+import { readPublicData } from '@/lib/public-cache';
 
 export async function GET() {
   if (process.env.ORLINA_PAGES_PRODUCTION === '1') await connection();
   const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
 
-  const products = await prisma.product.findMany({
+  const products = await readPublicData('sitemap', [STORE_CATALOG_TAG], 900, () => prisma.product.findMany({
     where: { isPublished: true, isArchived: false },
     select: { slug: true, updatedAt: true },
-  });
+  }));
 
   const staticPages = [
     '',

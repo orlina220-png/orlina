@@ -6,6 +6,7 @@ import { OrderRestrictionBar } from '@/components/admin/blacklist/OrderRestricti
 import { activeRestrictionsForOrder } from '@/lib/restrictions/admin';
 import { WhatsAppOrderPanel } from '@/components/admin/WhatsAppOrderPanel';
 import { getWhatsAppSettings } from '@/lib/whatsapp-settings';
+import { orderCatalogSelect, orderEditorRelations } from '@/lib/order-editor';
 
 interface Props {
   params: Promise<{ id: string }>;
@@ -22,11 +23,8 @@ export default async function AdminOrderDetailPage({ params }: Props) {
   const order = await prisma.order.findUnique({
     where: { id },
     include: {
-      items: true,
+      ...orderEditorRelations,
       whatsAppConfirmation: true,
-      payment: {
-        include: { proof: true },
-      },
     },
   });
 
@@ -36,9 +34,8 @@ export default async function AdminOrderDetailPage({ params }: Props) {
 
   const [catalog, governorates, restrictions, customer, messages, whatsAppSettings] = await Promise.all([
     prisma.product.findMany({
-      where: { OR: [{ isPublished: true, isArchived: false }, { id: { in: order.items.map(item => item.productId) } }] },
-      include: { colorVariants: { orderBy: { displayOrder: 'asc' } }, images: { orderBy: { displayOrder: 'asc' } } },
-      orderBy: { nameEn: 'asc' },
+      where: { id: { in: [...new Set(order.items.map(item => item.productId))] } },
+      select: orderCatalogSelect,
     }),
     prisma.shippingGovernorate.findMany({
       where: { OR: [{ isActive: true }, { code: order.governorateCode }] },

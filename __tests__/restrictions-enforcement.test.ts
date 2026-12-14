@@ -40,7 +40,7 @@ import { proxy, config as proxyConfig } from '../proxy';
 import { createAccessMarker } from '@/lib/restrictions/access-marker';
 import { CUSTOMER_RESTRICTED_MESSAGE } from '@/lib/restrictions/policy';
 import { identifierHash, resetIdentifierKeyForTests } from '@/lib/restrictions/identifiers';
-import { anyActiveSiteRestriction, applyAccessMarker, forgetSiteRestrictionPresence } from '@/lib/restrictions/enforcement';
+import { applyAccessMarker } from '@/lib/restrictions/enforcement';
 import { NextResponse } from 'next/server';
 import { POST as createRestrictionRoute, GET as listRestrictionsRoute } from '../app/api/admin/restrictions/route';
 import { GET as searchRestrictionOrdersRoute } from '../app/api/admin/restrictions/orders/route';
@@ -56,7 +56,6 @@ beforeEach(() => {
   process.env.AUTH_SECRET = 'test-secret-with-at-least-thirty-two-characters';
   delete process.env.ORLINA_CLOUDFLARE;
   resetIdentifierKeyForTests();
-  forgetSiteRestrictionPresence();
   mocks.restrictionFindMany.mockResolvedValue([]);
   mocks.txRestrictionFindMany.mockResolvedValue([]);
   mocks.executeRaw.mockResolvedValue(0);
@@ -149,6 +148,12 @@ describe('order creation enforcement', () => {
 });
 
 describe('site access proxy', () => {
+  it('leaves anonymous responses cacheable when the adapter invokes the proxy without a marker', async () => {
+    const response = await proxy(new NextRequest('http://localhost/shop'));
+    expect(response.headers.has('set-cookie')).toBe(false);
+    expect(response.headers.get('x-middleware-next')).toBe('1');
+  });
+
   it('only runs for requests that carry the access marker and never for admin, appeal or static paths', () => {
     const [matcher] = proxyConfig.matcher;
     expect(matcher.has).toEqual([{ type: 'cookie', key: 'orlina_access' }]);
@@ -187,24 +192,6 @@ describe('access marker issuance', () => {
     const byPhone = NextResponse.json({});
     await applyAccessMarker(byPhone, [{ id: 'cmi8x1k2p0000abcd1234efgh', scope: 'SITE', expiresAt: null, markerEligible: true }]);
     expect(byPhone.cookies.get('orlina_access')?.value).toBeTruthy();
-  });
-});
-
-describe('cart-quote website-block shortcut', () => {
-  it('asks the database at most once per 5 seconds while no website block exists', async () => {
-    mocks.restrictionFindFirst.mockResolvedValue(null);
-    const now = Date.now();
-    expect(await anyActiveSiteRestriction(now)).toBe(false);
-    expect(await anyActiveSiteRestriction(now + 4_000)).toBe(false);
-    expect(mocks.restrictionFindFirst).toHaveBeenCalledTimes(1);
-    mocks.restrictionFindFirst.mockResolvedValue({ id: RESTRICTION_ID });
-    expect(await anyActiveSiteRestriction(now + 5_001)).toBe(true);
-    expect(mocks.restrictionFindFirst).toHaveBeenCalledTimes(2);
-  });
-
-  it('assumes a block may exist when the lookup fails, so the full check still runs', async () => {
-    mocks.restrictionFindFirst.mockRejectedValue(new Error('timeout'));
-    expect(await anyActiveSiteRestriction()).toBe(true);
   });
 });
 

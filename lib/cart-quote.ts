@@ -33,6 +33,7 @@ export async function quoteCart(items: z.infer<typeof cartItemsSchema>, db: Pick
         isAvailable: true,
         product: {
           select: {
+            slug: true,
             nameEn: true,
             nameAr: true,
             basePrice: true,
@@ -48,8 +49,9 @@ export async function quoteCart(items: z.infer<typeof cartItemsSchema>, db: Pick
     }),
     readOffers(db),
   ]);
+  const variantsById = new Map(variants.map(variant => [variant.id, variant]));
   const lines = [...quantities].map(([colorVariantId, quantity]) => {
-    const variant = variants.find(item => item.id === colorVariantId);
+    const variant = variantsById.get(colorVariantId);
     if (!variant || !variant.isAvailable || !variant.product.isPublished || variant.product.isArchived) throw new CartQuoteError('A product in your bag is no longer available.');
     if (variant.stock < quantity) throw new CartQuoteError(`Only ${variant.stock} pieces of ${variant.product.nameEn} (${variant.colorNameEn}) are available.`, 409);
     const { price: unitPrice } = getProductPrice(variant.product.basePrice, variant.product.discountPrice, variant.priceOverride);
@@ -66,5 +68,6 @@ export async function quoteCart(items: z.infer<typeof cartItemsSchema>, db: Pick
   return {
     ...pricing,
     lines: lines.map(line => ({ ...line, subtotal: pricing.lineSubtotals[line.id] })),
+    productSlugs: [...new Set(variants.map(variant => variant.product.slug).filter(Boolean))],
   };
 }

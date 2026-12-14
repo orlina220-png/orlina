@@ -45,10 +45,12 @@ afterEach(() => {
 describe('wishlist page', () => {
   it('renders only saved products that are still in the published catalog', async () => {
     localStorage.setItem('orlina_guest_wishlist_v1', JSON.stringify(['bag-2', 'unpublished', 'bag-1']));
+    const fetch = vi.fn(async () => Response.json({ products: [product('bag-1'), product('bag-2')] }));
+    vi.stubGlobal('fetch', fetch);
     await act(async () => {
       root.render(
         <WishlistProvider>
-          <WishlistPageClient products={[product('bag-1'), product('bag-2')]} />
+          <WishlistPageClient />
         </WishlistProvider>,
       );
     });
@@ -56,5 +58,8 @@ describe('wishlist page', () => {
     expect(Array.from(container.querySelectorAll('[data-testid="wishlist-product"]'))
       .map((item) => item.getAttribute('data-product-id')))
       .toEqual(['bag-2', 'bag-1']);
+    expect(fetch).toHaveBeenCalledWith('/api/wishlist/products', expect.objectContaining({
+      method: 'POST', body: JSON.stringify(['bag-2', 'unpublished', 'bag-1']),
+    }));
   });
 });

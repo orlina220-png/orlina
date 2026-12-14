@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { usePathname } from 'next/navigation';
 import { priceOffers, type OfferPricing } from './offers';
 import { trackAddToCart } from './analytics/meta-events';
 
@@ -50,6 +51,7 @@ const CartContext = createContext<CartContextType | undefined>(undefined);
 const CART_STORAGE_KEY = 'orlina_guest_cart_v1';
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
   const [items, setItems] = useState<CartItem[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
@@ -76,9 +78,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }, [requestBody, pricingKey]);
 
   useEffect(() => {
-    if (!items.length) return;
-    // Re-check prices when the shopper comes back to the tab, at most every 5 minutes.
-    // No background polling: the order route re-prices server-side and rejects stale totals anyway.
+    if (!items.length || (!isOpen && pathname !== '/checkout')) return;
+    // A shopper returning to visible pricing should see changes before they submit.
     let lastRefresh = Date.now();
     const refreshOnFocus = () => {
       if (Date.now() - lastRefresh < 5 * 60 * 1000) return;
@@ -87,7 +88,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('focus', refreshOnFocus);
     return () => window.removeEventListener('focus', refreshOnFocus);
-  }, [items.length, refreshPricing]);
+  }, [isOpen, items.length, pathname, refreshPricing]);
 
 
   // Load from localStorage on mount

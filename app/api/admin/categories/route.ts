@@ -36,7 +36,8 @@ export async function POST(request: NextRequest) {
       await tx.adminAuditLog.create({ data: { adminEmail: session.email, action: 'CATEGORY_CREATED', entityType: 'Category', entityId: created.id, detailsJson: JSON.stringify(parsed.data) } });
       return created;
     });
-    for (const path of ['/admin/categories', '/admin/products/new', '/', '/shop']) revalidatePath(path); revalidateStoreCatalog();
+    for (const path of ['/admin/categories', '/admin/products/new', '/', '/shop']) revalidatePath(path);
+    revalidateStoreCatalog([], true);
     return NextResponse.json({ category }, { status: 201 });
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') return NextResponse.json({ error: 'This category URL is already in use. Choose another slug.' }, { status: 409 });

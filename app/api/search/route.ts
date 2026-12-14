@@ -2,10 +2,13 @@ import type { Prisma } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
+import { createRateLimiter } from '@/lib/analytics/rate-limit';
+import { trustedClientIp } from '@/lib/request-identity';
 
 export const dynamic = 'force-dynamic';
 
 const searchPageSize = 20;
+const allowSearch = createRateLimiter({ limit: 90, windowMs: 60_000 });
 
 interface SearchCursor {
   id: string;
@@ -43,12 +46,21 @@ function encodeCursor(product: { id: string; createdAt: Date }) {
 export const GET = withDatabaseDiagnostics('api.search.GET', async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams.get('q')?.trim() ?? '';
   const cursorValue = request.nextUrl.searchParams.get('cursor');
+  if (query.length > 120 || (cursorValue?.length ?? 0) > 512) {
+    return NextResponse.json({ error: 'Search input is too long.' }, { status: 400, headers: { 'Cache-Control': 'private, no-store' } });
+  }
 
   if (!query) {
     return NextResponse.json(
       { products: [], nextCursor: null },
       { headers: { 'Cache-Control': 'private, no-store' } },
     );
+  }
+  const ip = trustedClientIp(request.headers);
+  if (ip && !allowSearch(ip)) {
+    return NextResponse.json({ error: 'Too many searches. Try again in a minute.' }, {
+      status: 429, headers: { 'Cache-Control': 'private, no-store', 'Retry-After': '60' },
+    });
   }
 
   const cursor = cursorValue ? decodeCursor(cursorValue) : null;

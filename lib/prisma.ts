@@ -1,13 +1,70 @@
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { getCloudflareDatabase } from '@/cloudflare/database-context.mjs';
+import { getCloudflareDatabase, getCloudflareRequest } from '@/cloudflare/database-context.mjs';
 import { recordPrismaOperation } from './database-diagnostics';
+
+type QueryAdapter = Pick<Awaited<ReturnType<PrismaPg['connect']>>, 'queryRaw' | 'executeRaw'>;
+
+function valueBytes(value: unknown): number {
+  if (typeof value === 'string') return Buffer.byteLength(value);
+  if (typeof value === 'number' || typeof value === 'bigint') return 8;
+  if (typeof value === 'boolean') return 1;
+  if (value instanceof Uint8Array) return value.byteLength;
+  if (Array.isArray(value)) return value.reduce<number>((total, item) => total + valueBytes(item), 0);
+  if (value == null) return 0;
+  try { return Buffer.byteLength(JSON.stringify(value) ?? ''); } catch { return 0; }
+}
+
+function observeQueries(adapter: QueryAdapter) {
+  for (const method of ['queryRaw', 'executeRaw'] as const) {
+    const original = adapter[method].bind(adapter);
+    const monitor = async (query: Parameters<QueryAdapter['queryRaw']>[0]) => {
+      const metrics = getCloudflareRequest()?.metrics;
+      if (!metrics) return original(query);
+      metrics.queries++;
+      if (metrics.shapes.has(query.sql)) metrics.repeatedShapes++;
+      metrics.shapes.add(query.sql);
+      const start = performance.now();
+      try {
+        const result = await original(query);
+        if (typeof result !== 'number') {
+          metrics.resultRows += result.rows.length;
+          for (const row of result.rows) {
+            for (const value of row) metrics.estimatedDatabaseValueBytes += valueBytes(value);
+          }
+        }
+        return result;
+      } catch (error) {
+        metrics.errors++;
+        throw error;
+      } finally {
+        if (performance.now() - start >= 250) metrics.slow++;
+      }
+    };
+    if (method === 'queryRaw') adapter.queryRaw = monitor as QueryAdapter['queryRaw'];
+    else adapter.executeRaw = monitor as QueryAdapter['executeRaw'];
+  }
+}
+
+class ObservedPrismaPg extends PrismaPg {
+  override async connect() {
+    const adapter = await super.connect();
+    observeQueries(adapter);
+    const startTransaction = adapter.startTransaction.bind(adapter);
+    adapter.startTransaction = async (...args) => {
+      const tx = await startTransaction(...args);
+      observeQueries(tx);
+      return tx;
+    };
+    return adapter;
+  }
+}
 
 function createPrismaClient() {
   const cloudflare = process.env.ORLINA_CLOUDFLARE === '1';
   const client = new PrismaClient({
     log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
-    adapter: new PrismaPg({
+    adapter: new ObservedPrismaPg({
       connectionString: process.env.DATABASE_URL,
       connectionTimeoutMillis: 5000,
       // workerd sockets belong to the request that opened them.

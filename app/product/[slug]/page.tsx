@@ -5,6 +5,8 @@ import type { Metadata } from 'next';
 import { isVideoMediaUrl, shareImageUrl } from '@/lib/media';
 import { cache } from 'react';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
+import { PRODUCT_DETAILS_TAG, RELATED_TAG, productTag, readPublicData } from '@/lib/public-cache';
+import { productCardSelect, visibleProduct } from '@/lib/store-catalog';
 
 // Cache rendered product pages (ISR). Admin product edits already call revalidatePath for this route.
 // Cached for a day; admin edits and orders that move stock refresh it at once (see lib/catalog-cache.ts).
@@ -21,18 +23,39 @@ interface Props {
   params: Promise<{ slug: string }>;
 }
 
-const getProductForPage = cache(async (slug: string) => prisma.product.findUnique({
-  where: { slug },
-  include: {
-    category: true,
-    colorVariants: {
-      orderBy: { displayOrder: 'asc' },
-    },
+const getProductForPage = cache((slug: string) => readPublicData(`detail:${slug}`, [PRODUCT_DETAILS_TAG, productTag(slug)], 300, () =>
+  prisma.product.findUnique({
+    where: { slug, ...visibleProduct },
+    select: {
+      ...productCardSelect,
+      descriptionEn: true, descriptionAr: true, detailsEn: true, detailsAr: true,
+      seoTitleEn: true, seoDescEn: true, categoryId: true,
+      category: { select: { id: true, slug: true, nameEn: true, nameAr: true } },
     images: {
-      orderBy: { displayOrder: 'asc' },
+      ...productCardSelect.images,
+      select: { ...productCardSelect.images.select, altEn: true, altAr: true },
     },
-  },
-}));
+    },
+  })));
+
+type RelatedProduct = { id: string; slug: string; nameEn: string; nameAr: string; basePrice: number; discountPrice: number | null; imageUrl: string | null };
+
+function getRelatedProducts(id: string, categoryId: string | null) {
+  return readPublicData(`related:${id}`, [RELATED_TAG], 300, () => prisma.$queryRaw<RelatedProduct[]>`
+    SELECT p.id, p.slug, p."nameEn", p."nameAr", p."basePrice", p."discountPrice", photo.url AS "imageUrl"
+    FROM (
+      SELECT id, slug, "nameEn", "nameAr", "basePrice", "discountPrice", "displayOrder",
+        CASE WHEN "categoryId" = ${categoryId} THEN 0 ELSE 1 END AS priority
+      FROM "Product" WHERE "isPublished" AND NOT "isArchived" AND id <> ${id}
+      ORDER BY priority, "displayOrder", id LIMIT 4
+    ) p
+    LEFT JOIN LATERAL (
+      SELECT url FROM "ProductImage" i
+      WHERE i."productId" = p.id AND regexp_replace(i.url, '[?#].*$', '') !~* '\\.(mp4|webm|mov|m4v)$'
+      ORDER BY i."isMain" DESC, i."displayOrder", i.id LIMIT 1
+    ) photo ON TRUE
+    ORDER BY p.priority, p."displayOrder", p.id`);
+}
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
@@ -60,7 +83,7 @@ async function ProductPage({ params }: Props) {
   const { slug } = await params;
   const product = await getProductForPage(slug);
 
-  if (!product || !product.isPublished || product.isArchived) {
+  if (!product) {
     notFound();
   }
 
@@ -90,34 +113,7 @@ async function ProductPage({ params }: Props) {
     },
   };
 
-  // Fetch up to 4 related products for the "You might also like" carousel
-  // The same-category and fallback queries run concurrently (one round trip instead of two).
-  const relatedInclude = {
-    category: true,
-    images: { orderBy: { displayOrder: 'asc' } },
-    colorVariants: { orderBy: { displayOrder: 'asc' } },
-  } as const;
-  const [sameCategory, fallback] = await Promise.all([
-    product.categoryId
-      ? prisma.product.findMany({
-          where: { isPublished: true, isArchived: false, id: { not: product.id }, categoryId: product.categoryId },
-          take: 4,
-          orderBy: { displayOrder: 'asc' },
-          include: relatedInclude,
-        })
-      : Promise.resolve([]),
-    prisma.product.findMany({
-      where: { isPublished: true, isArchived: false, id: { not: product.id } },
-      take: 4,
-      orderBy: { displayOrder: 'asc' },
-      include: relatedInclude,
-    }),
-  ]);
-  const relatedProducts = [...(product.categoryId ? sameCategory : fallback)];
-  for (const candidate of fallback) {
-    if (relatedProducts.length >= 4) break;
-    if (!relatedProducts.some((item) => item.id === candidate.id)) relatedProducts.push(candidate);
-  }
+  const relatedProducts = await getRelatedProducts(product.id, product.categoryId);
 
   return (
     <div className="mx-auto max-w-7xl bg-white px-4 py-4 sm:px-6 sm:py-6 md:py-12 lg:px-8">

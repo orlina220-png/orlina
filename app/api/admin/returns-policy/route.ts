@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { revalidatePath, revalidateTag } from 'next/cache';
+import { revalidatePath } from 'next/cache';
+import { invalidatePublicData } from '@/lib/public-cache';
 import { z } from 'zod';
 import { getAdminSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
@@ -38,7 +39,7 @@ export async function PUT(request: NextRequest) {
       await tx.adminAuditLog.create({ data: { adminEmail: session.email, action: 'RETURNS_POLICY_UPDATED', entityType: 'SiteSetting', entityId: RETURNS_POLICY_KEY, detailsJson: JSON.stringify({ previousRevision: revision, revision: nextRevision }) } });
       return tx.siteSetting.findUniqueOrThrow({ where: { key: RETURNS_POLICY_KEY } });
     });
-    revalidateTag(RETURNS_POLICY_CACHE_TAG, { expire: 0 });
+    invalidatePublicData(RETURNS_POLICY_CACHE_TAG);
     revalidatePath('/', 'layout');
     return NextResponse.json({ success: true, policy, revision: nextRevision, updatedAt: record.updatedAt.toISOString() });
   } catch (error) {

@@ -2,12 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { cartItemsSchema, CartQuoteError, quoteCart } from '@/lib/cart-quote';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
 import { readDeviceId } from '@/lib/request-identity';
-import { anyActiveSiteRestriction, applyAccessMarker, buildSubject, checkRestrictions, recordBlockedAttempt } from '@/lib/restrictions/enforcement';
-
-async function siteRestrictionFor(deviceId: string) {
-  if (!(await anyActiveSiteRestriction())) return null;
-  return checkRestrictions(buildSubject({ deviceId }), ['SITE']).catch(() => null);
-}
+import { applyAccessMarker, buildSubject, checkRestrictions, recordBlockedAttempt } from '@/lib/restrictions/enforcement';
 
 async function postCartQuote(request: NextRequest) {
   let body: unknown;
@@ -16,15 +11,14 @@ async function postCartQuote(request: NextRequest) {
   if (!parsed.success) return NextResponse.json({ error: 'Check your cart quantities and try again.' }, { status: 400 });
   try {
     // Returning checkout devices only (first-time shoppers have no device cookie): a device under a
-    // full-website restriction gets the access marker here, before it reaches checkout. While no
-    // website block exists at all, this costs no per-request query. Ordering itself is enforced by
-    // /api/orders/create against the database on every order.
+    // full-website restriction gets the access marker here, before it reaches checkout.
     const deviceId = readDeviceId(request);
     const [quote, siteRestriction] = await Promise.all([
       quoteCart(parsed.data),
-      deviceId ? siteRestrictionFor(deviceId) : null,
+      deviceId ? checkRestrictions(buildSubject({ deviceId }), ['SITE']) : null,
     ]);
-    const response = NextResponse.json(quote, { headers: { 'Cache-Control': 'no-store' } });
+    const { productSlugs: _productSlugs, ...publicQuote } = quote;
+    const response = NextResponse.json(publicQuote, { headers: { 'Cache-Control': 'no-store' } });
     if (siteRestriction?.matches.length) {
       await applyAccessMarker(response, siteRestriction.matches).catch(() => undefined);
       await recordBlockedAttempt(siteRestriction.matches, 'BLOCKED_ACCESS');

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import Link from '@/components/ui/IntentLink';
 import { Heart } from 'lucide-react';
 import { ProductCard, type ProductCardProps } from '@/components/shop/ProductCard';
@@ -9,17 +9,36 @@ import { useWishlist } from '@/lib/wishlist-context';
 
 type WishlistProduct = ProductCardProps['product'];
 
-export function WishlistPageClient({ products }: { products: WishlistProduct[] }) {
+export function WishlistPageClient() {
   const { isRtl } = useLocale();
   const { productIds, isLoaded } = useWishlist();
-  const savedProducts = useMemo(() => {
-    const productsById = new Map(products.map((product) => [product.id, product]));
-    return productIds.reduce<WishlistProduct[]>((saved, productId) => {
-      const product = productsById.get(productId);
-      if (product) saved.push(product);
-      return saved;
-    }, []);
-  }, [productIds, products]);
+  const [products, setProducts] = useState<Map<string, WishlistProduct | null>>(() => new Map());
+  const [failed, setFailed] = useState('');
+  const missing = JSON.stringify(productIds.filter(id => !products.has(id)));
+  const loading = !isLoaded || missing !== '[]' && failed !== missing;
+  const savedProducts = productIds.flatMap(id => products.get(id) ?? []);
+
+  useEffect(() => {
+    const ids: string[] = JSON.parse(missing);
+    if (!isLoaded || !ids.length || missing === failed) return;
+    const controller = new AbortController();
+    async function load() {
+      const results = new Map<string, WishlistProduct | null>();
+      for (let offset = 0; offset < ids.length; offset += 50) {
+        const batch = ids.slice(offset, offset + 50);
+        const response = await fetch('/api/wishlist/products', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(batch), signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Could not load wishlist');
+        const data: { products: WishlistProduct[] } = await response.json();
+        const cards = new Map(data.products.map(product => [product.id, product]));
+        for (const id of batch) results.set(id, cards.get(id) ?? null);
+      }
+      if (!controller.signal.aborted) setProducts(previous => new Map([...previous, ...results]));
+    }
+    void load().catch(() => { if (!controller.signal.aborted) setFailed(missing); });
+    return () => controller.abort();
+  }, [isLoaded, missing, failed]);
 
   return (
     <main className="editorial-container py-12 md:py-20" dir={isRtl ? 'rtl' : 'ltr'}>
@@ -35,7 +54,11 @@ export function WishlistPageClient({ products }: { products: WishlistProduct[] }
         </p>
       </header>
 
-      {!isLoaded ? (
+      {failed === missing ? (
+        <button className="button-primary mx-auto my-12" onClick={() => setFailed('')}>
+          {isRtl ? 'حاولي مرة أخرى' : 'Try loading your wishlist again'}
+        </button>
+      ) : loading ? (
         <p className="py-20 text-center text-sm text-gray-500" role="status">
           {isRtl ? 'جارٍ تحميل قائمتك...' : 'Loading your wishlist...'}
         </p>

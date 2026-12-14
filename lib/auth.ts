@@ -1,5 +1,6 @@
 import { SignJWT, jwtVerify } from 'jose';
 import { cookies } from 'next/headers';
+import { cache } from 'react';
 import { prisma } from './prisma';
 import { verifyAdminPassword } from './admin-password';
 
@@ -66,12 +67,12 @@ export async function verifySessionToken(token: string): Promise<AdminSessionPay
   }
 }
 
-export async function getAdminSession(): Promise<AdminSessionPayload | null> {
+export const getAdminSession = cache(async (): Promise<AdminSessionPayload | null> => {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
   return await verifySessionToken(token);
-}
+});
 
 export async function setAdminSessionCookie(payload: AdminSessionPayload): Promise<void> {
   const token = await createSessionToken(payload);
@@ -94,6 +95,7 @@ export async function authenticateAdmin(username: string, passwordPlain: string)
   const normalized = username.trim().toLowerCase();
   const user = await prisma.adminUser.findUnique({
     where: { email: normalized },
+    select: { id: true, email: true, name: true, role: true, passwordHash: true },
   });
 
   if (!user || user.role !== 'ADMIN' || !(await verifyAdminPassword(passwordPlain, user.passwordHash))) return null;

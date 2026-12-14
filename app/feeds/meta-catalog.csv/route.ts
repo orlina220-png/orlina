@@ -3,6 +3,7 @@ import { connection, NextRequest, NextResponse } from 'next/server';
 import { unstable_cache } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { STORE_CATALOG_TAG } from '@/lib/catalog-cache';
+import { readPublicData } from '@/lib/public-cache';
 import { siteOrigin } from '@/lib/analytics/meta-capi';
 import {
   META_CATALOG_COLUMNS,
@@ -23,7 +24,7 @@ import {
 
 export const maxDuration = 20;
 
-const getCatalogRecords = unstable_cache(async (): Promise<CatalogProductRecord[]> => prisma.product.findMany({
+const loadCatalogRecords = async (): Promise<CatalogProductRecord[]> => prisma.product.findMany({
   where: { isPublished: true, isArchived: false },
   orderBy: [{ displayOrder: 'asc' }, { createdAt: 'desc' }],
   select: {
@@ -45,7 +46,8 @@ const getCatalogRecords = unstable_cache(async (): Promise<CatalogProductRecord[
       select: { url: true, colorVariantId: true, isMain: true },
     },
   },
-}), ['meta-catalog-feed-v1'], { revalidate: 900, tags: [STORE_CATALOG_TAG] });
+});
+const getCatalogRecords = unstable_cache(loadCatalogRecords, ['meta-catalog-feed-v1'], { revalidate: 900, tags: [STORE_CATALOG_TAG] });
 
 function keyMatches(provided: string | null, expected: string): boolean {
   if (!provided) return false;
@@ -62,7 +64,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const products = await getCatalogRecords();
+    const products = await readPublicData('meta-catalog', [STORE_CATALOG_TAG], 900, loadCatalogRecords, getCatalogRecords);
     // Links must use the public domain even if NEXT_PUBLIC_SITE_URL is missing in this environment.
     const origin = siteOrigin(req.nextUrl.origin);
     if (/localhost|127\.0\.0\.1/.test(origin) && process.env.VERCEL_ENV === 'production') {
@@ -85,7 +87,7 @@ export async function GET(req: NextRequest) {
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `inline; filename="orlina-meta-catalog${arabic ? '-ar' : ''}.csv"`,
-        'Cache-Control': 'public, max-age=0, s-maxage=900, stale-while-revalidate=3600',
+        'Cache-Control': requiredKey ? 'private, no-store' : 'public, max-age=0, s-maxage=900, stale-while-revalidate=3600',
         'X-Robots-Tag': 'noindex, nofollow',
       },
     });

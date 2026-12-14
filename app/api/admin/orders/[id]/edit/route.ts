@@ -4,7 +4,7 @@ import { revalidateStorefrontStock } from '@/lib/catalog-cache';
 import { requireAdminSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
-import { autoConfirmDepositOnOrderConfirmation, orderEditSchema, orderStockDeltas, orderTotals, restockedStockDeltas } from '@/lib/order-editor';
+import { autoConfirmDepositOnOrderConfirmation, orderEditorRelations, orderEditSchema, orderStockDeltas, orderTotals, restockedStockDeltas } from '@/lib/order-editor';
 import { roundEgp } from '@/lib/money';
 import { releasesStock } from '@/lib/order-stock-status';
 import { guardShippingTransition, syncAdminOrderConfirmation, WhatsAppOrderError } from '@/lib/whatsapp-orders';
@@ -47,7 +47,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       };
       const ids = lines.flatMap(item => item.id ? [item.id] : []);
       if (new Set(ids).size !== ids.length || ids.some(itemId => !order.items.some(item => item.id === itemId))) throw new EditError('Invalid order line. Reload and try again.');
-      const variants = await tx.productColorVariant.findMany({ where: { id: { in: [...new Set(lines.map(item => item.colorVariantId))] } }, include: { product: { include: { images: { orderBy: { displayOrder: 'asc' } } } } } });
+      const variants = await tx.productColorVariant.findMany({
+        where: { id: { in: [...new Set(lines.map(item => item.colorVariantId))] } },
+        select: {
+          id: true, productId: true, isAvailable: true, colorNameEn: true, colorNameAr: true, colorHex: true, sku: true,
+          product: { select: {
+            nameEn: true, nameAr: true, isPublished: true, isArchived: true,
+            images: { orderBy: { displayOrder: 'asc' }, select: { url: true, colorVariantId: true, isMain: true } },
+          } },
+        },
+      });
       for (const item of lines) {
         const variant = variants.find(v => v.id === item.colorVariantId);
         if (!variant || variant.productId !== item.productId) throw new EditError('The selected colour does not belong to this product.');
@@ -183,7 +192,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           });
         }
       }
-      const updated = await tx.order.findUniqueOrThrow({ where: { id }, include: { items: true, payment: { include: { proof: true } } } });
+      const updated = await tx.order.findUniqueOrThrow({ where: { id }, include: orderEditorRelations });
       const before = { ...order };
       delete (before as Record<string, unknown>).payment;
       delete (before as Record<string, unknown>).whatsAppConfirmation;

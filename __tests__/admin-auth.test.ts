@@ -71,7 +71,7 @@ describe('admin authentication and sessions', () => {
   it('authenticates the exact configured identifier and preserves password whitespace', async () => {
     const result = await authenticateAdmin(' ORLINAADMIN ', ' exact password ');
 
-    expect(mocks.findUnique).toHaveBeenCalledWith({ where: { email: 'orlinaadmin' } });
+    expect(mocks.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { email: 'orlinaadmin' } }));
     expect(mocks.compare).toHaveBeenCalledWith(' exact password ', 'bcrypt-hash');
     expect(result).toMatchObject({ userId: 'admin-1', role: 'ADMIN' });
   });

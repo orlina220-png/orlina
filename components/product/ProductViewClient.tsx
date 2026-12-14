@@ -10,12 +10,11 @@ import { initialProductVariant, productImagePosition } from '@/lib/product-image
 import { useLocale } from '@/lib/locale-context';
 import { formatEgp } from '@/lib/money';
 import { getProductPrice } from '@/lib/product-pricing';
-import { isVideoMediaUrl } from '@/lib/media';
 import { trackViewContent } from '@/lib/analytics/meta-events';
 
 interface ProductViewClientProps {
   product: DetailProduct;
-  relatedProducts?: DetailProduct[];
+  relatedProducts?: Array<Pick<DetailProduct, 'id' | 'slug' | 'nameEn' | 'nameAr' | 'basePrice' | 'discountPrice'> & { imageUrl: string | null }>;
 }
 
 export function ProductViewClient({ product, relatedProducts = [] }: ProductViewClientProps) {
@@ -111,11 +110,7 @@ export function ProductViewClient({ product, relatedProducts = [] }: ProductView
             className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6 overflow-x-auto pb-4 scrollbar-none"
           >
             {relatedProducts.map((relProduct) => {
-              const photos = relProduct.images.filter((img) => !isVideoMediaUrl(img.url));
-              const primaryPhoto =
-                photos.find((img) => img.isMain)?.url ||
-                photos[0]?.url ||
-                '/brand/poetry-in-details-v2.webp';
+              const primaryPhoto = relProduct.imageUrl || '/brand/poetry-in-details-v2.webp';
 
               const { price, originalPrice, hasDiscount } = getProductPrice(
                 relProduct.basePrice,

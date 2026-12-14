@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
+import { HOME_TAG, PUBLIC_SETTINGS_TAG, invalidatePublicData } from '@/lib/public-cache';
 import { requireAdminSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { RETURNS_POLICY_KEY } from '@/lib/returns-policy';
@@ -121,6 +122,7 @@ export async function PUT(req: NextRequest) {
     });
 
     try {
+      invalidatePublicData(HOME_TAG, PUBLIC_SETTINGS_TAG);
       revalidatePath('/', 'page');
       revalidatePath('/admin/content', 'page');
       revalidatePath('/shop', 'page');

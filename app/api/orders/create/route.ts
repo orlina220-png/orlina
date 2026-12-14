@@ -367,6 +367,7 @@ async function createOrder(req: NextRequest) {
         financials,
         proofRecord,
         lines: validatedItems,
+        productSlugs: quote.productSlugs,
         whatsAppQueued,
       };
     }, { timeout: 15000 });
@@ -374,7 +375,7 @@ async function createOrder(req: NextRequest) {
     // Stock just moved: refresh only the sold products' pages and the listings so "Only N left"
     // and sold-out states are current. Never let a cache refresh failure affect the placed order.
     try {
-      await revalidateStorefrontStock(parsedItems.data.map((item) => item.colorVariantId));
+      await revalidateStorefrontStock(parsedItems.data.map((item) => item.colorVariantId), result.productSlugs);
     } catch (err) {
       console.error('Storefront revalidation after order failed:', err instanceof Error ? err.message : err);
     }

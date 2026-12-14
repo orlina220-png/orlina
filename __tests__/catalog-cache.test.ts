@@ -35,9 +35,11 @@ describe('revalidateStorefrontStock', () => {
 
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['v1', 'v2', 'v3'] } } }));
     const paths = mocks.revalidatePath.mock.calls.map((call) => call[0]);
-    expect(paths).toEqual(['/product/pin-bag', '/product/rose-tote', '/', '/shop', '/wishlist']);
+    expect(paths).toEqual(['/product/pin-bag', '/product/rose-tote', '/', '/shop']);
     expect(paths).not.toContain('/product/[slug]');
     expect(mocks.revalidateTag).toHaveBeenCalledWith(STORE_CATALOG_TAG, { expire: 0 });
+    expect(mocks.revalidateTag).toHaveBeenCalledWith('product:pin-bag', { expire: 0 });
+    expect(mocks.revalidateTag).toHaveBeenCalledWith('product:rose-tote', { expire: 0 });
   });
 
   it('falls back to every product page when the slug lookup fails', async () => {

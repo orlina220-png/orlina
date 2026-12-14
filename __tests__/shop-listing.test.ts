@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   productFindMany: vi.fn(),
-  categoryFindMany: vi.fn(),
+  queryRaw: vi.fn(),
 }));
 
 vi.mock('next/cache', () => ({
@@ -13,7 +13,7 @@ vi.mock('next/cache', () => ({
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     product: { findMany: mocks.productFindMany },
-    category: { findMany: mocks.categoryFindMany },
+    $queryRaw: mocks.queryRaw,
   },
 }));
 
@@ -42,7 +42,7 @@ function product(index: number, overrides: Record<string, unknown> = {}) {
 describe('getShopListing', () => {
   beforeEach(() => {
     mocks.productFindMany.mockReset();
-    mocks.categoryFindMany.mockReset().mockResolvedValue([]);
+    mocks.queryRaw.mockReset().mockResolvedValue([]);
   });
 
   it('returns one page of products with the full total and colour list', async () => {
@@ -51,6 +51,8 @@ describe('getShopListing', () => {
     expect(first.products.map((item) => item.id)).toEqual(Array.from({ length: 24 }, (_, index) => `p${index}`));
     expect(first.total).toBe(60);
     expect(first.availableColors.map((color) => color.hex)).toEqual(['#000000', '#ff0000']);
+    expect(mocks.productFindMany.mock.calls[0][0].select).not.toHaveProperty('images');
+    expect(mocks.productFindMany.mock.calls[1][0].where.id.in).toHaveLength(24);
 
     const last = await getShopListing({ offset: 48, limit: 24 });
     expect(last.products.map((item) => item.id)).toEqual(Array.from({ length: 12 }, (_, index) => `p${index + 48}`));

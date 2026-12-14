@@ -13,7 +13,11 @@ import { CUSTOMER_RESTRICTED_MESSAGE } from '@/lib/restrictions/policy';
  * Admin, the Access Denied page, the contact (appeal) page, webhooks and static files are exempt.
  */
 export async function proxy(request: NextRequest) {
-  const marker = await readAccessMarker(request.cookies.get(ACCESS_MARKER_COOKIE)?.value);
+  // The adapter may invoke the proxy without applying its cookie matcher first.
+  // Sending a deletion cookie on these requests prevents all shared Pages caching.
+  const value = request.cookies.get(ACCESS_MARKER_COOKIE)?.value;
+  if (value === undefined) return NextResponse.next();
+  const marker = await readAccessMarker(value);
   if (!marker) {
     const response = NextResponse.next();
     response.cookies.delete(ACCESS_MARKER_COOKIE);

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
+import { PUBLIC_OFFERS_TAG, invalidatePublicData } from '@/lib/public-cache';
 import { z } from 'zod';
 import { getAdminSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
@@ -61,6 +62,7 @@ export async function POST(request: NextRequest) {
       await tx.adminAuditLog.create({ data: { adminEmail: session.email, action: id ? 'OFFER_UPDATED' : 'OFFER_CREATED', entityType: 'Offer', entityId: offerId, detailsJson: value } });
       return { ...savedValues, id: offerId, updatedAt: record.updatedAt.toISOString() };
     });
+    invalidatePublicData(PUBLIC_OFFERS_TAG);
     revalidatePath('/admin/offers');
     return NextResponse.json({ offer: saved }, { status: id ? 200 : 201 });
   } catch (error) {

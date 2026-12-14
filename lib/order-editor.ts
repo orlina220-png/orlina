@@ -2,8 +2,25 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { roundEgp } from './money';
 
-export type EditorOrder = Prisma.OrderGetPayload<{ include: { items: true; payment: { include: { proof: true } } } }>;
-export type OrderCatalogProduct = Prisma.ProductGetPayload<{ include: { colorVariants: true; images: true } }>;
+export const orderEditorRelations = {
+  items: true,
+  payment: { include: { proof: { select: { id: true, originalFileName: true, fileSizeBytes: true } } } },
+} satisfies Prisma.OrderInclude;
+
+export const orderCatalogSelect = {
+  id: true, nameEn: true, nameAr: true, basePrice: true, discountPrice: true,
+  colorVariants: {
+    orderBy: { displayOrder: 'asc' },
+    select: { id: true, sku: true, colorNameEn: true, colorNameAr: true, colorHex: true, stock: true, priceOverride: true, isAvailable: true },
+  },
+  images: {
+    orderBy: { displayOrder: 'asc' },
+    select: { url: true, isMain: true, colorVariantId: true },
+  },
+} satisfies Prisma.ProductSelect;
+
+export type EditorOrder = Prisma.OrderGetPayload<{ include: typeof orderEditorRelations }>;
+export type OrderCatalogProduct = Prisma.ProductGetPayload<{ select: typeof orderCatalogSelect }>;
 export type OrderShippingArea = { code: string; nameEn: string; nameAr: string; shippingFee: number; isActive: boolean };
 export const ORDER_STATUSES = ['PENDING', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'RETURNED', 'REFUNDED'] as const;
 const money = z.number().finite().min(0).max(100000000).transform(roundEgp);

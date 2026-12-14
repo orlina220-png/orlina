@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createRestriction, listFiltersSchema, listRestrictions, restrictionMetrics } from '@/lib/restrictions/admin';
-import { forgetSiteRestrictionPresence } from '@/lib/restrictions/enforcement';
 import { NO_STORE, readJson, requireRestrictionAdmin, restrictionErrorResponse } from '@/lib/restrictions/admin-request';
 
 export const dynamic = 'force-dynamic';
@@ -23,7 +22,6 @@ export async function POST(request: NextRequest) {
   if ('error' in auth) return auth.error;
   try {
     const restriction = await createRestriction(await readJson(request), auth.actor);
-    forgetSiteRestrictionPresence();
     return NextResponse.json({ success: true, id: restriction.id }, { status: 201, headers: NO_STORE });
   } catch (error) {
     return restrictionErrorResponse(error);

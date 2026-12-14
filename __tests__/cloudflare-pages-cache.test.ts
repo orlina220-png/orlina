@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import pages from '../cloudflare-pages.mjs';
+import { createPublicCache } from '../cloudflare/public-cache.mjs';
 
 type Handler = (request: Request) => Promise<Response> | Response;
 
@@ -107,6 +108,43 @@ describe('Pages edge cache', () => {
     expect(await robots.text()).toContain('Disallow: /');
   });
 
+  it('answers matching ETags from cache and keeps Vary on navigation responses', async () => {
+    const { backend, call } = setup(() => page('home', { Vary: 'RSC, Next-Router-State-Tree' }));
+    const result = await call('/');
+    const tag = result.headers.get('ETag');
+    expect(tag).toBeTruthy();
+    const conditional = await call('/', { headers: { 'If-None-Match': tag! } });
+    expect(conditional.status).toBe(304);
+    expect(conditional.headers.get('Vary')).toBe('RSC, Next-Router-State-Tree');
+    expect(await conditional.text()).toBe('');
+    expect(backend).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps ambiguous queries and authenticated or restricted requests out of shared cache', async () => {
+    const { backend, call, store } = setup(() => page());
+    await call('/shop?category=a&category=b');
+    await call('/shop', { headers: { Authorization: 'Bearer test' } });
+    await call('/shop', { headers: { Cookie: 'orlina_access=marker' } });
+    await call('/api/not-a-public-endpoint');
+    expect(backend).toHaveBeenCalledTimes(4);
+    expect(store.size).toBe(0);
+  });
+
+  it('invalidates the relevant Pages cache key on a backend mutation', async () => {
+    let body = 'old';
+    const { backend, call } = setup(request => request.method === 'PUT'
+      ? new Response('{}', { headers: { 'X-Orlina-Public-Invalidation': '["product:updated"]' } })
+      : page(body));
+    await call('/product/updated');
+    await call('/product/other');
+    body = 'new';
+    const mutation = await call('/api/admin/products/1', { method: 'PUT' });
+    expect(mutation.headers.has('X-Orlina-Public-Invalidation')).toBe(false);
+    expect(await (await call('/product/updated')).text()).toBe('new');
+    expect(await (await call('/product/other')).text()).toBe('old');
+    expect(backend).toHaveBeenCalledTimes(4);
+  });
+
   it('shares one copy across ad-click and junk query strings but keeps real filters apart', async () => {
     const { backend, call } = setup(() => page('shop'));
     await call('/shop?category=bags&sort=new');
@@ -142,5 +180,24 @@ describe('Pages edge cache', () => {
     release();
     await expect(leader).rejects.toThrow('backend reset');
     expect(await (await follower).text()).toBe('recovered');
+  });
+});
+
+describe('Runtime public data cache', () => {
+  it('coalesces a cold read and cannot put an invalidated pending result back in the cache', async () => {
+    const cache = createPublicCache();
+    let release!: (value: string) => void;
+    const pending = new Promise<string>(resolve => { release = resolve; });
+    const load = vi.fn(() => pending);
+    const first = cache.read('detail:a', ['product:a'], 300_000, load);
+    const follower = cache.read('detail:a', ['product:a'], 300_000, load);
+    await cache.read('detail:b', ['product:b'], 300_000, async () => 'other');
+    cache.invalidate(['product:a']);
+    expect(await cache.read('detail:a', ['product:a'], 300_000, async () => 'new')).toBe('new');
+    release('old');
+    expect(await Promise.all([first, follower])).toEqual(['old', 'old']);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(await cache.read('detail:a', ['product:a'], 300_000, async () => 'unexpected')).toBe('new');
+    expect(await cache.read('detail:b', ['product:b'], 300_000, async () => 'unexpected')).toBe('other');
   });
 });

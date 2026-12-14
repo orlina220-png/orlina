@@ -95,7 +95,8 @@ export async function POST(request: NextRequest) {
     });
 
     revalidatePath('/');
-    revalidatePath('/shop'); revalidateStoreCatalog();
+    revalidatePath('/shop');
+    revalidateStoreCatalog(products.map(({ slug }) => slug));
     for (const product of products) revalidatePath(`/product/${product.slug}`);
     return NextResponse.json({ success: true, updatedCount: products.length });
   } catch (error) {

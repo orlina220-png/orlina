@@ -60,7 +60,8 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     });
 
     if (!category) return NextResponse.json({ error: 'Category not found.' }, { status: 404 });
-    for (const path of ['/', '/shop', '/admin/categories', '/admin/products/new']) revalidatePath(path); revalidateStoreCatalog(); revalidatePath('/product/[slug]', 'page'); // product pages show the category name
+    for (const path of ['/', '/shop', '/admin/categories', '/admin/products/new']) revalidatePath(path);
+    revalidateStoreCatalog([], true); revalidatePath('/product/[slug]', 'page'); // product pages show the category name
     return NextResponse.json({ category });
   } catch (error) {
     console.error('Category update failed:', error);
@@ -99,7 +100,8 @@ export async function DELETE(_request: NextRequest, { params }: RouteContext) {
     });
 
     if (!deleted) return NextResponse.json({ error: 'Category not found.' }, { status: 404 });
-    for (const path of ['/', '/shop', '/admin/categories', '/admin/products/new']) revalidatePath(path); revalidateStoreCatalog(); revalidatePath('/product/[slug]', 'page'); // product pages show the category name
+    for (const path of ['/', '/shop', '/admin/categories', '/admin/products/new']) revalidatePath(path);
+    revalidateStoreCatalog([], true); revalidatePath('/product/[slug]', 'page'); // product pages show the category name
     return NextResponse.json({ success: true, unassignedProductCount: deleted._count.products });
   } catch (error) {
     console.error('Category deletion failed:', error);

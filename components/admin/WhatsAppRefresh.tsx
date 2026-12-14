@@ -12,10 +12,8 @@ export function WhatsAppRefresh({ orderId }: { orderId?: string }) {
       if (event instanceof CustomEvent && orderId && !event.detail.includes(orderId)) return;
       router.refresh();
     }
-    window.addEventListener('focus', refresh);
     window.addEventListener('orlina-whatsapp-order-update', refresh);
     return () => {
-      window.removeEventListener('focus', refresh);
       window.removeEventListener('orlina-whatsapp-order-update', refresh);
     };
   }, [orderId, router]);

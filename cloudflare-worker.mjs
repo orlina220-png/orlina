@@ -1,19 +1,45 @@
 import next from './.open-next/worker.js';
 import { DurableObject } from 'cloudflare:workers';
 import { runWithCloudflareDatabase } from './cloudflare/database-context.mjs';
+import { createPublicCache, PUBLIC_CACHE_INVALIDATION } from './cloudflare/public-cache.mjs';
+import { measureResponse, sampleRequest } from './cloudflare/performance.mjs';
+import pages from './cloudflare-pages.mjs';
 
 const publicPost = '/api/cart/quote';
+const wishlistPost = '/api/wishlist/products';
 const unlimitedWrites = new Set(['/api/cart/quote', '/api/meta/events']);
 const previewPages = new Set(['/', '/shop', '/wishlist', '/track', '/checkout', '/contact', '/privacy-policy', '/returns', '/shipping-policy', '/terms', '/robots.txt', '/sitemap.xml', '/manifest.webmanifest']);
 const previewApi = new Set(['/api/offers', '/api/search', '/api/settings', '/api/shop/products']);
-const privateRoute = /^\/(?:admin(?:\/|$)|api\/admin(?:\/|$)|access-denied$|api\/access(?:\/|$)|api\/proof\/view(?:\/|$)|api\/orders\/export$|track$|receipt$|order-confirmation$|checkout$)/;
+const privateRoute = /^\/(?:admin(?:\/|$)|api\/(?:admin|access|proof|orders|cart|wishlist|internal|webhooks)(?:\/|$)|api\/products\/[^/]+\/reviews\/eligibility$|access-denied$|track$|receipt$|order-confirmation$|checkout$)/;
 const STOREFRONT_SHARDS = 4;
+const runtimeNames = Array.from({ length: STOREFRONT_SHARDS }, (_, index) => `storefront-${index}`);
 const ownsOrigin = /^\/api\/(?:admin(?:\/|$)|orders\/create$|proof\/upload$)/;
+const readOnlyCache = createPublicCache();
+
+function storefrontRuntime(pathname) {
+  if (pathname === '/shop' || pathname === '/api/shop/products') return runtimeNames[0];
+  // Keep a product's HTML and navigation variants on the same cache shard.
+  let hash = 0;
+  for (const char of pathname) hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  return runtimeNames[(hash >>> 0) % STOREFRONT_SHARDS];
+}
 
 // Keep the workerd entrypoint small. The runtime objects run Next's heavier rendering and writes.
 export class StorefrontRuntime extends DurableObject {
+  catalog = createPublicCache();
+
+  invalidateCatalog(tags) {
+    this.catalog.invalidate(tags);
+  }
+
   async fetch(request) {
-    return runWithCloudflareDatabase(() => next.fetch(request, this.env, this.ctx));
+    const invalidations = new Set();
+    const metrics = sampleRequest(request, this.env);
+    const response = await runWithCloudflareDatabase(() => next.fetch(request, this.env, this.ctx), this.catalog, invalidations, metrics);
+    const result = measureResponse(new Response(response.body, response), metrics);
+    result.headers.delete(PUBLIC_CACHE_INVALIDATION);
+    if (invalidations.size) result.headers.set(PUBLIC_CACHE_INVALIDATION, JSON.stringify([...invalidations]));
+    return result;
   }
 }
 
@@ -40,7 +66,7 @@ const worker = {
 
     if (env.ORLINA_READ_ONLY === '1') {
       const previewRoute = read && (previewPages.has(pathname) || previewApi.has(pathname) || /^\/product\/[^/]+$/.test(pathname));
-      const previewQuote = request.method === 'POST' && pathname === publicPost;
+      const previewQuote = request.method === 'POST' && (pathname === publicPost || pathname === wishlistPost);
       if ((!previewRoute && !previewQuote) || (pathname === '/track' && url.search)) {
         return Response.json({ error: 'This route is unavailable on the preview.' }, {
           status: 403,
@@ -64,12 +90,12 @@ const worker = {
     const lookup = (pathname === '/track' && (url.searchParams.has('phone') || url.searchParams.has('token')))
       || /^\/api\/products\/[^/]+\/reviews\/eligibility$/.test(pathname);
     const limiter = pathname === '/api/admin/auth/login' || pathname === '/api/admin/auth/credentials'
-      ? env.AUTH_LIMIT
+        ? env.AUTH_LIMIT
       : pathname === '/api/webhooks/whatsapp' ? env.WHATSAPP_WEBHOOK_LIMIT
       : publicWrite ? env.WRITE_LIMIT
       : lookup ? env.TRACK_LIMIT : null;
     const limitRequest = !read || lookup;
-    if (limitRequest && limiter && !(await limiter.limit({ key: address })).success) {
+    if (limitRequest && limiter && !(await limiter.limit({ key: pathname === wishlistPost ? `wishlist:${address}` : address })).success) {
       return Response.json({ error: 'Too many requests. Try again in a minute.' }, {
         status: 429,
         headers: { 'Cache-Control': 'private, no-store', 'Retry-After': '60' },
@@ -81,7 +107,7 @@ const worker = {
     const runtimeGroup = pathname === '/api/internal/whatsapp/jobs' ? 'whatsapp-jobs'
       : pathname.startsWith('/admin') || pathname.startsWith('/api/admin')
       ? 'administration'
-      : `storefront-${Math.floor(Math.random() * STOREFRONT_SHARDS)}`;
+      : storefrontRuntime(pathname);
     // The database is in eu-west-1. Every query opens a fresh connection, so rendering next to
     // the database saves several round trips per query. The hint only applies when an object is created.
     const runtime = env.STOREFRONT_RUNTIME;
@@ -89,7 +115,12 @@ const worker = {
     try {
       response = runtime
         ? await runtime.get(runtime.idFromName(runtimeGroup), { locationHint: 'weur' }).fetch(request)
-        : await next.fetch(request, env, context);
+        : await (async () => {
+            const metrics = sampleRequest(request, env);
+            const response = await runWithCloudflareDatabase(() => next.fetch(request, env, context),
+              env.ORLINA_READ_ONLY === '1' ? readOnlyCache : undefined, new Set(), metrics);
+            return measureResponse(response, metrics);
+          })();
     } catch (error) {
       // Never report success we cannot confirm. Checkout retries reuse their idempotency key, so
       // trying again returns the existing order instead of creating a second one.
@@ -98,6 +129,14 @@ const worker = {
         status: 503,
         headers: { 'Cache-Control': 'private, no-store', 'Retry-After': '10' },
       });
+    }
+    const invalidation = response.headers.get(PUBLIC_CACHE_INVALIDATION);
+    if (invalidation && runtime) {
+      const tags = JSON.parse(invalidation);
+      const updates = await Promise.allSettled(runtimeNames.filter((name) => name !== runtimeGroup).map((name) =>
+        runtime.get(runtime.idFromName(name), { locationHint: 'weur' }).invalidateCatalog(tags),
+      ));
+      if (updates.some((result) => result.status === 'rejected')) console.error('[backend] public cache invalidation incomplete');
     }
     const privateResponse = privateRoute.test(pathname);
     if (!privateResponse && env.ORLINA_READ_ONLY !== '1') return response;
@@ -112,4 +151,18 @@ const worker = {
   },
 };
 
-export default worker;
+const entrypoint = {
+  ...worker,
+  fetch(request, env, context) {
+    // The standalone read-only Worker can exercise the same edge adapter as Pages.
+    if (env.ORLINA_READ_ONLY === '1' && env.ORLINA_PREVIEW_BUILD_ID) {
+      return pages.fetch(request, {
+        ORLINA_PAGES_PREVIEW: '1', ORLINA_PREVIEW_BUILD_ID: env.ORLINA_PREVIEW_BUILD_ID,
+        ORLINA_BACKEND: { fetch: nextRequest => worker.fetch(nextRequest, env, context) },
+      }, context);
+    }
+    return worker.fetch(request, env, context);
+  },
+};
+
+export default entrypoint;
