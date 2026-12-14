@@ -15,26 +15,31 @@ const HIDDEN_PATHS = ['/checkout', '/order-confirmation', '/receipt'];
 export function OfferPopup() {
   const { isRtl } = useLocale();
   const pathname = usePathname();
+  const hidden = HIDDEN_PATHS.some(path => pathname?.startsWith(path));
+  const completed = React.useRef(false);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
 
   useEffect(() => {
+    if (hidden || completed.current) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     (async () => {
       try {
         // Shared with the hero banner: one offers request per page load.
         const offers = await fetchActiveOffers();
-        if (!offers) return;
+        if (cancelled) return;
+        if (!offers) { completed.current = true; return; }
         const data: { offers?: Offer[] } = { offers };
         // The response is CDN-cached briefly, so re-check each offer's dates against the current time.
         const stillActive = () => (data.offers ?? []).filter(offer => offerState(offer) === 'ACTIVE');
         const active = stillActive();
-        if (cancelled || active.length === 0) return;
+        if (!active.length) { completed.current = true; return; }
         setOffers(active);
         timer = setTimeout(() => {
           if (cancelled) return;
+          completed.current = true;
           const current = stillActive();
           if (current.length === 0) return;
           setOffers(current);
@@ -48,7 +53,7 @@ export function OfferPopup() {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, []);
+  }, [hidden]);
 
   const close = React.useCallback(() => {
     setClosing(true);
@@ -67,7 +72,7 @@ export function OfferPopup() {
     return () => window.removeEventListener('keydown', onKey);
   }, [open, close]);
 
-  if (!open || HIDDEN_PATHS.some(path => pathname?.startsWith(path))) return null;
+  if (!open || hidden) return null;
 
   const [featured] = offers;
   const name = (offer: Offer) => (isRtl && offer.nameAr ? offer.nameAr : offer.nameEn);

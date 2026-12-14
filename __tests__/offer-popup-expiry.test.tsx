@@ -8,7 +8,8 @@ import { resetOffersRequestForTests } from '@/lib/offers-client';
 vi.mock('next/link', () => ({
   default: ({ children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => React.createElement('a', props, children),
 }));
-vi.mock('next/navigation', () => ({ usePathname: () => '/' }));
+const path = vi.hoisted(() => vi.fn(() => '/'));
+vi.mock('next/navigation', () => ({ usePathname: path }));
 vi.mock('@/lib/locale-context', () => ({ useLocale: () => ({ isRtl: false }) }));
 
 import { OfferPopup } from '../components/layout/OfferPopup';
@@ -24,6 +25,7 @@ describe('offer popup with a CDN-cached offers response', () => {
   let root: Root;
 
   beforeEach(() => {
+    path.mockReturnValue('/');
     resetOffersRequestForTests();
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     vi.useFakeTimers();
@@ -37,6 +39,22 @@ describe('offer popup with a CDN-cached offers response', () => {
     container.remove();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it('defers offers until a visible route and never polls after the visit check', async () => {
+    const request = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ offers: [] }) });
+    vi.stubGlobal('fetch', request);
+    for (const route of ['/checkout', '/receipt', '/order-confirmation']) {
+      path.mockReturnValue(route);
+      await act(async () => root.render(<OfferPopup />));
+    }
+    expect(request).not.toHaveBeenCalled();
+    for (const route of ['/shop', '/checkout', '/shop']) {
+      path.mockReturnValue(route);
+      await act(async () => root.render(<OfferPopup />));
+      await act(async () => { await vi.advanceTimersByTimeAsync(65000); });
+    }
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   async function renderWith(endDate: string) {
