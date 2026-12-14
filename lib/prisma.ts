@@ -60,15 +60,24 @@ class ObservedPrismaPg extends PrismaPg {
   }
 }
 
-function createPrismaClient() {
+// Each new Supabase pooler connection sends about 4.2 KB of TLS and authentication data, which
+// counts as egress and is more than most storefront queries return.
+const cloudflarePool = {
+  // A Durable Object's sockets stay usable by its later requests: keep a few open while it is busy
+  // and close them soon after, so an idle object is not kept in memory by its connections.
+  durableObject: { max: 4, idleTimeoutMillis: 5000, maxLifetimeSeconds: 300 },
+  // A plain Worker request owns its sockets: close each one after use.
+  request: { max: 4, maxUses: 1 },
+};
+
+function createPrismaClient(sharedByDurableObject = false) {
   const cloudflare = process.env.ORLINA_CLOUDFLARE === '1';
   const client = new PrismaClient({
     log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
     adapter: new ObservedPrismaPg({
       connectionString: process.env.DATABASE_URL,
       connectionTimeoutMillis: 5000,
-      // workerd sockets belong to the request that opened them.
-      ...(cloudflare && { max: 4, maxUses: 1 }),
+      ...(cloudflare && (sharedByDurableObject ? cloudflarePool.durableObject : cloudflarePool.request)),
     }),
   });
 
@@ -102,8 +111,8 @@ const sharedPrisma = processForPrisma.__orlinaPrisma ?? globalForPrisma.prisma ?
 processForPrisma.__orlinaPrisma = sharedPrisma;
 globalForPrisma.prisma = sharedPrisma;
 
-// A pg pool may hand a new connection to another waiting request in the same isolate.
-// Keep its wait queue inside the Pages request and let maxUses close each released socket.
+// On Cloudflare the client comes from the request context: one per Durable Object, or one per
+// request when rendering in a plain Worker, whose sockets cannot be handed to another request.
 export const prisma = process.env.ORLINA_PAGES_PRODUCTION === '1'
   ? new Proxy(sharedPrisma, {
     get(target, property) {

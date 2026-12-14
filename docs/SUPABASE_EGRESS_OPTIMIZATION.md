@@ -129,3 +129,9 @@ The paths below cover this optimization. Separate local checkout presentation ed
 - `public/service-worker.js`
 - `scripts/check-egress-budget.mjs`, `scripts/smoke-pages-commerce.mjs`
 - `proxy.ts`
+
+## Follow-up: pooler connection reuse (December 14, evening)
+
+After the release, Supavisor logs still showed one new client connection for almost every SQL statement. The backend pool used `maxUses: 1`, so a render with 7–13 statements opened 7–13 connections. A measured connection to the Supabase pooler receives **4,236 bytes** (TLS and authentication) before any query, while `SELECT 1` receives 88 bytes. In the 24 hours before the release, the pooler accepted **1,400–2,100 external connections per busy hour**, about 30,000 per day, which is roughly **130–150 MB/day** of handshake egress alone.
+
+Each `StorefrontRuntime` Durable Object now keeps one Prisma client whose pool (`max: 4`) reuses connections across that object's requests and closes them after 5 seconds idle and 300 seconds of lifetime. A local workerd test confirmed one PostgreSQL backend served separate Durable Object requests, eight concurrent requests used two connections, and the pool closed after its idle timeout. Plain Worker requests (the read-only preview path) keep a client per request with `maxUses: 1`. Check the effect with external `ClientHandler: Connection authenticated` events per hour in Supavisor logs.

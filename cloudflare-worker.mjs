@@ -32,6 +32,8 @@ function storefrontRuntime(pathname) {
 // Keep the workerd entrypoint small. The runtime objects run Next's heavier rendering and writes.
 export class StorefrontRuntime extends DurableObject {
   catalog = createPublicCache();
+  // The database client and its pooler connections, reused by this object's later requests.
+  database = {};
 
   invalidateCatalog(tags) {
     this.catalog.invalidate(tags);
@@ -48,7 +50,7 @@ export class StorefrontRuntime extends DurableObject {
   async fetch(request) {
     const invalidations = new Set();
     const metrics = sampleRequest(request, this.env);
-    const response = await runWithCloudflareDatabase(() => next.fetch(request, this.env, this.ctx), this.catalog, invalidations, metrics);
+    const response = await runWithCloudflareDatabase(() => next.fetch(request, this.env, this.ctx), this.catalog, invalidations, metrics, this.database);
     const result = measureResponse(new Response(response.body, response), metrics);
     result.headers.set(BACKEND_BUILD_HEADER, buildId);
     result.headers.delete(PUBLIC_CACHE_INVALIDATION);
@@ -126,8 +128,8 @@ const worker = {
       : pathname.startsWith('/admin') || pathname.startsWith('/api/admin')
       ? 'administration'
       : storefrontRuntime(pathname);
-    // The database is in eu-west-1. Every query opens a fresh connection, so rendering next to
-    // the database saves several round trips per query. The hint only applies when an object is created.
+    // The database is in eu-west-1. Each object keeps its pooler connections open while it is busy,
+    // and rendering next to the database keeps new ones cheap. The hint only applies when an object is created.
     const runtime = env.STOREFRONT_RUNTIME;
     let response;
     try {
