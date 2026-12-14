@@ -24,6 +24,20 @@ describe('authoritative cart quote', () => {
   it('rejects insufficient stock including repeated rows and free items', async () => {
     await expect(quoteCart([{ colorVariantId: 'red', quantity: 12 }, { colorVariantId: 'red', quantity: 12 }])).rejects.toThrow(/20 pieces/);
   });
+  it('returns the same pricing without fetching images or transferring line details when requested', async () => {
+    const items = [{ colorVariantId: 'red', quantity: 4 }];
+    const request = (pricingOnly: boolean) => new NextRequest('http://localhost/api/cart/quote', {
+      method: 'POST', body: JSON.stringify({ items, pricingOnly }),
+    });
+    const { lines, ...pricing } = await (await POST(request(false))).json();
+    expect(lines).toHaveLength(1);
+    const response = await POST(request(true));
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(await response.json()).toEqual(pricing);
+    expect(mocks.variants).toHaveBeenLastCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ product: { select: expect.objectContaining({ images: false }) } }),
+    }));
+  });
   it('rejects unavailable and forged variants and unreasonable cart quantities', async () => {
     await expect(quoteCart([{ colorVariantId: 'missing', quantity: 1 }])).rejects.toThrow(/no longer available/);
     mocks.variants.mockResolvedValue([{ ...variant, product: { ...variant.product, isArchived: true } }]);

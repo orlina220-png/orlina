@@ -24,7 +24,8 @@ export interface OrderItemStockRequest {
  */
 export async function decrementStockForOrder(
   items: OrderItemStockRequest[],
-  tx: DbClient
+  tx: DbClient,
+  source?: 'validated-quote',
 ): Promise<void> {
   if (!items.length) return;
 
@@ -40,17 +41,17 @@ export async function decrementStockForOrder(
     quantityMap.set(item.colorVariantId, (quantityMap.get(item.colorVariantId) || 0) + item.quantity);
   }
 
-  // Batch-fetch all required variants in a single query instead of N sequential findUnique queries
-  const variantIds = Array.from(quantityMap.keys());
-  const variants = await tx.productColorVariant.findMany({
-    where: { id: { in: variantIds } },
-    include: { product: true },
+  // Checkout quotes already validate the same rows before passing them to this function.
+  const variants = source === 'validated-quote' ? [] : await tx.productColorVariant.findMany({
+    where: { id: { in: [...quantityMap.keys()] } },
+    select: { id: true, colorNameEn: true, stock: true, isAvailable: true,
+      product: { select: { nameEn: true, isPublished: true, isArchived: true } } },
   });
 
   const variantMap = new Map(variants.map((v) => [v.id, v]));
 
   // Validate each item using the in-memory map
-  for (const item of items) {
+  for (const item of source === 'validated-quote' ? [] : items) {
     const variant = variantMap.get(item.colorVariantId);
 
     if (!variant) {
@@ -70,11 +71,14 @@ export async function decrementStockForOrder(
   }
 
   // Atomic decrement per unique variant with row-level stock guard
-  for (const [variantId, quantity] of quantityMap.entries()) {
+  for (const variantId of [...quantityMap.keys()].sort()) {
+    const quantity = quantityMap.get(variantId)!;
     const result = await tx.productColorVariant.updateMany({
       where: {
         id: variantId,
         stock: { gte: quantity },
+        isAvailable: true,
+        product: { isPublished: true, isArchived: false },
       },
       data: {
         stock: {

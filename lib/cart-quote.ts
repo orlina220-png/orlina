@@ -11,10 +11,10 @@ export const cartItemsSchema = z.array(z.object({
 }).strip()).min(1).max(100).refine(items => items.reduce((sum, item) => sum + item.quantity, 0) <= 1000, 'A cart cannot exceed 1,000 pieces.');
 
 export class CartQuoteError extends Error {
-  constructor(message: string, public status = 400) { super(message); }
+  constructor(message: string, public status = 400, public code?: 'OUT_OF_STOCK' | 'PRICE_CHANGED') { super(message); }
 }
 
-export async function quoteCart(items: z.infer<typeof cartItemsSchema>, db: Pick<DbTransaction, 'productColorVariant' | 'siteSetting'> = prisma) {
+export async function quoteCart(items: z.infer<typeof cartItemsSchema>, db: Pick<DbTransaction, 'productColorVariant' | 'siteSetting'> = prisma, includeImages = true) {
   const quantities = new Map<string, number>();
   items.forEach(item => quantities.set(item.colorVariantId, (quantities.get(item.colorVariantId) ?? 0) + item.quantity));
   if ([...quantities.values()].some(quantity => quantity > 100)) throw new CartQuoteError('Maximum 100 pieces of each colour.');
@@ -42,7 +42,7 @@ export async function quoteCart(items: z.infer<typeof cartItemsSchema>, db: Pick
             offerPrice: true,
             isPublished: true,
             isArchived: true,
-            images: { select: { url: true, colorVariantId: true, isMain: true } },
+            images: includeImages ? { select: { url: true, colorVariantId: true, isMain: true } } : false,
           },
         },
       },
@@ -52,10 +52,10 @@ export async function quoteCart(items: z.infer<typeof cartItemsSchema>, db: Pick
   const variantsById = new Map(variants.map(variant => [variant.id, variant]));
   const lines = [...quantities].map(([colorVariantId, quantity]) => {
     const variant = variantsById.get(colorVariantId);
-    if (!variant || !variant.isAvailable || !variant.product.isPublished || variant.product.isArchived) throw new CartQuoteError('A product in your bag is no longer available.');
-    if (variant.stock < quantity) throw new CartQuoteError(`Only ${variant.stock} pieces of ${variant.product.nameEn} (${variant.colorNameEn}) are available.`, 409);
+    if (!variant || !variant.isAvailable || !variant.product.isPublished || variant.product.isArchived) throw new CartQuoteError('A product in your bag is no longer available.', 400, 'OUT_OF_STOCK');
+    if (variant.stock < quantity) throw new CartQuoteError(`Only ${variant.stock} pieces of ${variant.product.nameEn} (${variant.colorNameEn}) are available.`, 409, 'OUT_OF_STOCK');
     const { price: unitPrice } = getProductPrice(variant.product.basePrice, variant.product.discountPrice, variant.priceOverride);
-    const photos = variant.product.images.filter(image => !isVideoMediaUrl(image.url));
+    const photos = (variant.product.images ?? []).filter(image => !isVideoMediaUrl(image.url));
     return {
       id: variant.id, productId: variant.productId, colorVariantId: variant.id,
       productNameEn: variant.product.nameEn, productNameAr: variant.product.nameAr,

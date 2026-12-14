@@ -1,7 +1,6 @@
 'use client';
-
-import { WHATSAPP_CHECKOUT_SUBMIT_CONSENT } from '@/lib/whatsapp';
 import { useReturnsPolicy } from '@/lib/returns-policy-context';
+import { WHATSAPP_CHECKOUT_SUBMIT_CONSENT } from '@/lib/whatsapp';
 
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
@@ -97,7 +96,7 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
   const [fullName, setFullName] = useState('');
   const [primaryPhone, setPrimaryPhone] = useState('');
   const [secondaryPhone, setSecondaryPhone] = useState('');
-  const [governorateCode, setGovernorateCode] = useState(governorates[0]?.code || 'cairo');
+  const [governorateCode, setGovernorateCode] = useState(governorates.find(gov => gov.isActive)?.code ?? '');
   const [city, setCity] = useState('');
   const [streetAddress, setStreetAddress] = useState('');
   const [buildingDetails, setBuildingDetails] = useState('');
@@ -105,6 +104,7 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
   const [transferFromName, setTransferFromName] = useState('');
   const [transferFromAccount, setTransferFromAccount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'COD' | 'INSTAPAY' | 'WALLET'>('COD');
+  const [codTransferMethod, setCodTransferMethod] = useState<'INSTAPAY' | 'WALLET'>('INSTAPAY');
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const isMounted = useSyncExternalStore(subscribeToHydration, isClient, isServer);
   const [activeCheckoutStep, setActiveCheckoutStep] = useState(1);
@@ -119,11 +119,11 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
   // InitiateCheckout once per checkout visit, after the bag is loaded and prices are verified.
   const initiateCheckoutSent = useRef(false);
   useEffect(() => {
-    if (initiateCheckoutSent.current || items.length === 0 || isPricing) return;
+    if (initiateCheckoutSent.current || items.length === 0 || isPricing || pricingError) return;
     initiateCheckoutSent.current = true;
     trackInitiateCheckout(trackedCartLines(), subtotal);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, isPricing, subtotal]);
+  }, [items, isPricing, pricingError, subtotal]);
 
   // AddPaymentInfo once per payment method: COD when chosen or submitted, transfers when the receipt uploads.
   const paymentInfoSent = useRef(new Set<MetaPaymentMethod>());
@@ -133,11 +133,11 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
     trackAddPaymentInfo(trackedCartLines(), subtotal, method);
   };
 
-  const handleSelectPaymentMethod = (method: 'COD' | 'INSTAPAY' | 'WALLET') => {
+  const handleSelectPaymentMethod = (method: 'COD' | 'INSTAPAY' | 'WALLET', autoClose = true) => {
     setPaymentMethod(method);
     if (method === 'COD') reportPaymentInfo('COD');
     // Auto return to checkout page after brief selection confirmation
-    if (typeof window !== 'undefined') {
+    if (autoClose && typeof window !== 'undefined') {
       window.setTimeout(() => {
         setIsPaymentModalOpen(false);
       }, 180);
@@ -159,37 +159,27 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
   }, [isPaymentModalOpen]);
 
   // Proof Upload State
-  const [proofPreview, setProofPreview] = useState<string | null>(null);
-  const [proofUploadToken, setProofUploadToken] = useState<string | null>(null);
-  const [uploadedFileMeta, setUploadedFileMeta] = useState<{ name: string; size: number } | null>(null);
-  const [isUploadingProof, setIsUploadingProof] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (proofPreview) URL.revokeObjectURL(proofPreview);
-    };
-  }, [proofPreview]);
-
-  const handleRemoveProof = () => {
-    if (proofPreview) URL.revokeObjectURL(proofPreview);
-    setProofPreview(null);
-    setProofUploadToken(null);
-    setUploadedFileMeta(null);
-    setUploadError(null);
-  };
+  const [proof, setProof] = useState<{
+    details: string;
+    file?: File;
+    preview?: string;
+    token?: string;
+    pending?: boolean;
+    error?: string;
+  } | null>(null);
+  const proofRequest = useRef<AbortController | null>(null);
 
   // Submission State
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Synchronous guard: a fast double tap must never send two orders (or two Purchases).
   const submitInFlight = useRef(false);
-  const checkoutAttempt = useRef<{ details: string; key: string } | null>(null);
+  const checkoutAttempt = useRef<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [copiedPaymentDetail, setCopiedPaymentDetail] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
 
-  const selectedGov = governorates.find((g) => g.code === governorateCode) || governorates[0];
-  const shippingFee = selectedGov ? selectedGov.shippingFee : 65;
+  const selectedGov = governorates.find(gov => gov.code === governorateCode && gov.isActive) ?? governorates.find(gov => gov.isActive);
+  const shippingFee = selectedGov?.shippingFee ?? 0;
   const finalTotal = roundEgp(subtotal + shippingFee);
 
   // COD normally needs no transfer, but some governorates require the delivery fee in advance.
@@ -197,6 +187,33 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
   const isShippingPrepay = paymentMethod === 'COD' && codShippingPrepay;
   const requiresUpfrontTransfer = paymentMethod !== 'COD' || isShippingPrepay;
   const requiredUpfrontAmount = paymentMethod !== 'COD' ? finalTotal : isShippingPrepay ? shippingFee : 0;
+  const instapayAccount = settings.instapay_account || 'orlina.boutique@instapay';
+  const instapayName = settings.instapay_name || 'ORLINA Luxury Store';
+  const instapayPaymentLink = getOfficialInstaPayPaymentLink(settings.instapay_payment_link);
+  const walletNumber = settings.wallet_number || '01001234567';
+  const walletName = settings.wallet_name || 'Vodafone Cash / ORLINA';
+  const transferChannel = isShippingPrepay ? codTransferMethod : paymentMethod;
+  const proofDetails = requiresUpfrontTransfer ? JSON.stringify([
+    selectedGov?.code, paymentMethod, transferChannel, requiredUpfrontAmount,
+    transferChannel === 'INSTAPAY' ? [instapayAccount, instapayPaymentLink] : walletNumber,
+  ]) : '';
+  const currentProof = proof?.details === proofDetails ? proof : null;
+  const proofPreview = currentProof?.preview;
+  const proofUploadToken = currentProof?.token;
+  const uploadedFileMeta = currentProof?.file;
+  const isUploadingProof = Boolean(currentProof?.pending);
+  const uploadError = currentProof?.error;
+
+  useEffect(() => () => proofRequest.current?.abort(), [proofDetails]);
+  useEffect(() => () => {
+    if (proof?.preview) URL.revokeObjectURL(proof.preview);
+  }, [proof?.preview]);
+
+  const handleRemoveProof = () => {
+    proofRequest.current?.abort();
+    setProof(null);
+  };
+
   const selectedGovName = isRtl ? selectedGov?.nameAr : selectedGov?.nameEn;
   const cashDueAfterPrepay = roundEgp(Math.max(0, finalTotal - shippingFee));
   const codDescription = codShippingPrepay
@@ -209,51 +226,52 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    e.target.value = '';
+    if (!file || !proofDetails || submitInFlight.current) return;
+    proofRequest.current?.abort();
 
     if (file.size > MAX_PAYMENT_PROOF_FILE_SIZE_BYTES) {
-      setUploadError(isRtl ? 'حجم الصورة يتجاوز الحد الأقصى ٢٥ ميجابايت.' : 'Screenshot exceeds the 25MB maximum size limit.');
-      setProofPreview(null);
-      setProofUploadToken(null);
-      setUploadedFileMeta(null);
-      e.target.value = '';
+      setProof({ details: proofDetails, error: isRtl ? 'حجم الصورة يتجاوز الحد الأقصى ٢٥ ميجابايت.' : 'Screenshot exceeds the 25MB maximum size limit.' });
       return;
     }
 
-    setUploadError(null);
-    setUploadedFileMeta({ name: file.name, size: file.size });
-    setProofPreview(URL.createObjectURL(file));
-    setProofUploadToken(null);
-    setIsUploadingProof(true);
+    const controller = new AbortController();
+    proofRequest.current = controller;
+    const upload = { details: proofDetails, file, preview: URL.createObjectURL(file) };
+    controller.signal.addEventListener('abort', () => {
+      setProof(current => current?.pending && current.preview === upload.preview ? null : current);
+    }, { once: true });
+    setProof({ ...upload, pending: true });
 
     try {
       const uploadFile = await preparePaymentProofFile(file);
-      setProofPreview(URL.createObjectURL(uploadFile));
+      if (controller.signal.aborted) return;
       const formData = new FormData();
       formData.append('file', uploadFile);
-      const res = await fetch('/api/proof/upload', { method: 'POST', body: formData });
+      const res = await fetch('/api/proof/upload', { method: 'POST', body: formData, signal: controller.signal });
       const data = await res.json().catch(() => null) as { error?: string; uploadToken?: string } | null;
       if (!res.ok) throw new Error(data?.error || 'Failed to upload screenshot');
       if (!data?.uploadToken) throw new Error('The upload server returned an invalid response.');
-      setProofUploadToken(data.uploadToken);
+      if (controller.signal.aborted) return;
+      setProof({ ...upload, token: data.uploadToken });
       reportPaymentInfo(paymentMethod);
     } catch (err: unknown) {
+      if (controller.signal.aborted) return;
       const message = err instanceof TypeError
         ? (isRtl ? 'تعذر الاتصال بخادم رفع الصور. تحققي من اتصال الإنترنت وحاولي مرة أخرى.' : 'Could not reach the upload server. Check your connection and try again.')
         : err instanceof Error
           ? err.message
           : (isRtl ? 'حدث خطأ أثناء رفع الصورة.' : 'An error occurred while uploading the screenshot.');
-      setUploadError(message);
-      setProofUploadToken(null);
+      setProof({ ...upload, error: message });
     } finally {
-      setIsUploadingProof(false);
-      e.target.value = '';
+      if (proofRequest.current === controller) proofRequest.current = null;
     }
   };
 
   // Submit Order
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitInFlight.current || isUploadingProof) return;
     setFormError(null);
 
     // Form Validations
@@ -267,7 +285,12 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
       return;
     }
 
-    if (!governorateCode.trim()) {
+    if (secondaryPhone.trim() && !isValidEgyptianPhone(secondaryPhone)) {
+      setFormError(isRtl ? 'يرجى إدخال رقم هاتف ثانوي صحيح.' : 'Please enter a valid secondary phone number.');
+      return;
+    }
+
+    if (!selectedGov) {
       setFormError(isRtl ? 'يرجى اختيار المحافظة.' : 'Please select a governorate.');
       return;
     }
@@ -311,7 +334,6 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
 
     if (isPricing || pricingError) { setFormError(isRtl ? 'تحقق من الأسعار قبل إرسال الطلب.' : 'Wait for prices to be verified before placing your order.'); return; }
 
-    if (submitInFlight.current) return;
     submitInFlight.current = true;
     if (paymentMethod === 'COD') reportPaymentInfo('COD');
     setIsSubmitting(true);
@@ -319,10 +341,12 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
     try {
       const payload = {
         expectedSubtotal: subtotal,
+        expectedShippingFee: shippingFee,
+        expectedShippingPrepayment: isShippingPrepay,
         fullName,
         primaryPhone,
         secondaryPhone: secondaryPhone.trim() || undefined,
-        governorateCode,
+        governorateCode: selectedGov.code,
         city: city.trim() || undefined,
         streetAddress,
         buildingDetails: buildingDetails.trim() || undefined,
@@ -338,25 +362,24 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
         })),
       };
 
-      const details = JSON.stringify(payload);
-      if (checkoutAttempt.current?.details !== details) {
-        checkoutAttempt.current = { details, key: crypto.randomUUID() };
-      }
+      // A lost response can follow a successful commit. Keep the key even if the shopper
+      // edits the form before retrying, so the server can return the original order.
+      checkoutAttempt.current ??= crypto.randomUUID();
 
       const res = await fetch('/api/orders/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...payload, idempotencyKey: checkoutAttempt.current.key,
+        body: JSON.stringify({ ...payload, idempotencyKey: checkoutAttempt.current,
           ...(whatsAppEnabled && { whatsAppConsent: WHATSAPP_CHECKOUT_SUBMIT_CONSENT, preferredLanguage: isRtl ? 'ar' : 'en' }) }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        if (data.code === 'PRICE_CHANGED' || data.code === 'OUT_OF_STOCK') refreshPricing();
-        // The store switched this governorate to "delivery fee upfront" after the page loaded:
-        // reload the shipping settings so the transfer and receipt fields appear.
-        if (data.code === 'SHIPPING_PREPAYMENT_REQUIRED') router.refresh();
-        throw new Error(data.error || 'Failed to place order.');
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.orderNumber || !data?.trackingToken) {
+        const code = data?.code;
+        if (code === 'PRICE_CHANGED' || code === 'OUT_OF_STOCK') refreshPricing();
+        if (code === 'SHIPPING_CHANGED' || code === 'SHIPPING_PREPAYMENT_REQUIRED') router.refresh();
+        if (code === 'PROOF_UNAVAILABLE') handleRemoveProof();
+        throw new Error(data?.error || (isRtl ? 'تعذر إرسال الطلب. يرجى المحاولة مرة أخرى.' : 'Could not place the order. Please try again.'));
       }
 
       // Order created successfully. Repeat the server's Purchase in the browser with the same
@@ -376,11 +399,7 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
     }
   };
 
-  const instapayAccount = settings.instapay_account || 'orlina.boutique@instapay';
-  const instapayName = settings.instapay_name || 'ORLINA Luxury Store';
-  const instapayPaymentLink = getOfficialInstaPayPaymentLink(settings.instapay_payment_link);
-  const walletNumber = settings.wallet_number || '01001234567';
-  const walletName = settings.wallet_name || 'Vodafone Cash / ORLINA';
+  const submitDisabled = !selectedGov || items.length === 0 || isSubmitting || isPricing || Boolean(pricingError) || isUploadingProof || (requiresUpfrontTransfer && !proofUploadToken);
   const copyPaymentDetail = async (label: string, value: string) => {
     setCopyError(null);
     try {
@@ -434,7 +453,9 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
               {isRtl ? 'اختاري طريقة الدفع المناسبة' : 'Select your payment method'}
             </h3>
             <p className="text-xs text-gray-500 mt-1">
-              {isRtl ? 'اضغطي على الطريقة وسيتم تفعيلها والعودة تلقائياً لصفحة الطلب' : 'Tap any method to select it and automatically return to your order'}
+              {codShippingPrepay && paymentMethod === 'COD'
+                ? (isRtl ? 'اختاري قناة تحويل عربون الشحن، ثم اضغطي متابعة.' : 'Choose the delivery deposit transfer channel, then tap Continue.')
+                : (isRtl ? 'اضغطي على الطريقة وسيتم تفعيلها والعودة تلقائياً لصفحة الطلب' : 'Tap any method to select it and automatically return to your order')}
             </p>
           </div>
 
@@ -445,11 +466,11 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
               role="button"
               tabIndex={0}
               className={`payment-method-card ${paymentMethod === 'COD' ? 'is-active' : ''}`}
-              onClick={() => handleSelectPaymentMethod('COD')}
+              onClick={() => handleSelectPaymentMethod('COD', !codShippingPrepay)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  handleSelectPaymentMethod('COD');
+                  handleSelectPaymentMethod('COD', !codShippingPrepay);
                 }
               }}
             >
@@ -479,6 +500,105 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
                 <div className="payment-method-radio-dot" />
               </div>
             </div>
+
+            {codShippingPrepay && paymentMethod === 'COD' && (
+              <div className="cod-deposit-panel">
+                <div className="cod-deposit-heading">
+                  <span className="cod-deposit-icon"><Truck size={18} aria-hidden="true" /></span>
+                  <div>
+                    <span className="cod-deposit-eyebrow">{isRtl ? 'عربون التوصيل' : 'DELIVERY DEPOSIT'}</span>
+                    <h4>
+                    {isRtl ? 'اختاري طريقة تحويل عربون التوصيل' : 'Choose how to transfer the delivery deposit'}
+                    </h4>
+                    <p>
+                      {isRtl ? 'الاختيار هنا يخص عربون الشحن فقط، وباقي المبلغ يُدفع عند الاستلام.' : 'This choice is only for the delivery fee; the remaining balance is paid on delivery.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="cod-deposit-channels">
+                  {(['INSTAPAY', 'WALLET'] as const).map(method => (
+                    <button
+                      key={method}
+                      type="button"
+                      aria-pressed={codTransferMethod === method}
+                      onClick={() => setCodTransferMethod(method)}
+                      className={`cod-deposit-channel ${
+                        codTransferMethod === method
+                          ? 'is-selected'
+                          : ''
+                      }`}
+                    >
+                      <span className="cod-deposit-channel-icon">
+                        {method === 'INSTAPAY' ? <CreditCard size={18} /> : <Smartphone size={18} />}
+                      </span>
+                      <strong>
+                        {method === 'INSTAPAY' ? 'InstaPay' : (isRtl ? 'محفظة إلكترونية' : 'Mobile Wallet')}
+                      </strong>
+                      <span>
+                        {method === 'INSTAPAY'
+                          ? (isRtl ? 'تحويل فوري عبر IPN' : 'Instant IPN transfer')
+                          : (isRtl ? 'تحويل إلى رقم المحفظة' : 'Transfer to wallet number')}
+                      </span>
+                      <i aria-hidden="true" />
+                    </button>
+                  ))}
+                </div>
+
+                {codTransferMethod === 'INSTAPAY' ? (
+                  <div className="checkout-transfer-method">
+                    <div className="checkout-transfer-method-heading">
+                      <span className="checkout-transfer-method-icon p-1 bg-white border border-[#e2e8f0]">
+                        <Image src="/brand/instapay-badge.png" alt="InstaPay" width={24} height={24} className="w-5 h-5 object-contain" />
+                      </span>
+                      <div><strong>InstaPay</strong><span>{isRtl ? 'بيانات الحساب' : 'TRANSFER DETAILS'}</span></div>
+                    </div>
+                    <p className="checkout-transfer-method-description">
+                      {isRtl ? 'حوّل مصاريف الشحن إلى عنوان إنستاباي أدناه.' : 'Transfer the delivery fee to the InstaPay address below.'}
+                    </p>
+                    <div className="checkout-transfer-detail">
+                      <div><span>InstaPay IPA</span><strong className="select-all" dir="ltr">{instapayAccount}</strong><small>{instapayName}</small></div>
+                      <button
+                        type="button"
+                        onClick={() => copyPaymentDetail('instapay', instapayAccount)}
+                        className={`checkout-copy-button ${copiedPaymentDetail === 'instapay' ? 'bg-[#ecfdf5]! border-[#10b981]! text-[#047857]!' : ''}`}
+                      >
+                        {copiedPaymentDetail === 'instapay' ? <Check size={14} /> : <Copy size={14} />}
+                        <span>{copiedPaymentDetail === 'instapay' ? (isRtl ? 'تم النسخ بنجاح' : 'Copied!') : (isRtl ? 'نسخ' : 'Copy')}</span>
+                      </button>
+                    </div>
+                    <a href={instapayPaymentLink || 'https://www.instapay.eg/?lang=en'} target="_blank" rel="noopener noreferrer" className="checkout-transfer-link">
+                      <ExternalLink size={15} />
+                      {instapayPaymentLink
+                        ? (isRtl ? 'فتح رابط الدفع في InstaPay' : 'Open InstaPay payment link')
+                        : (isRtl ? 'فتح موقع إنستاباي' : 'Open official InstaPay site')}
+                    </a>
+                  </div>
+                ) : (
+                  <div className="checkout-transfer-method">
+                    <div className="checkout-transfer-method-heading">
+                      <span className="checkout-transfer-method-icon"><Smartphone size={15} /></span>
+                      <div><strong>{isRtl ? 'محفظة إلكترونية' : 'Mobile wallet'}</strong><span>{isRtl ? 'بيانات الحساب' : 'TRANSFER DETAILS'}</span></div>
+                    </div>
+                    <p className="checkout-transfer-method-description">
+                      {isRtl ? 'حوّل مصاريف الشحن إلى رقم المحفظة أدناه.' : 'Transfer the delivery fee to the wallet number below.'}
+                    </p>
+                    <div className="checkout-transfer-detail">
+                      <div><span>{isRtl ? 'رقم المحفظة' : 'Wallet number'}</span><strong className="select-all" dir="ltr">{walletNumber}</strong><small>{walletName}</small></div>
+                      <button
+                        type="button"
+                        onClick={() => copyPaymentDetail('wallet', walletNumber)}
+                        className={`checkout-copy-button ${copiedPaymentDetail === 'wallet' ? 'bg-[#ecfdf5]! border-[#10b981]! text-[#047857]!' : ''}`}
+                      >
+                        {copiedPaymentDetail === 'wallet' ? <Check size={14} /> : <Copy size={14} />}
+                        <span>{copiedPaymentDetail === 'wallet' ? (isRtl ? 'تم النسخ بنجاح' : 'Copied!') : (isRtl ? 'نسخ' : 'Copy')}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {copyError && <p role="status" className="text-[11px] text-red-700">{copyError}</p>}
+              </div>
+            )}
 
             {/* 1. InstaPay */}
             <div
@@ -870,7 +990,9 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
                   </h3>
                   <span className="px-2.5 py-0.5 rounded-full bg-[#f1f5f9] text-[#475569] text-[10px] font-bold">
                     {isShippingPrepay
-                      ? (isRtl ? `الشحن مقدمًا: ${formatEgp(shippingFee, 'ar')}` : `Delivery fee upfront: ${formatEgp(shippingFee, 'en')}`)
+                      ? (isRtl
+                        ? `الشحن مقدمًا: ${formatEgp(shippingFee, 'ar')} · ${codTransferMethod === 'INSTAPAY' ? 'إنستاباي' : 'محفظة'}`
+                        : `Delivery fee upfront: ${formatEgp(shippingFee, 'en')} · ${codTransferMethod === 'INSTAPAY' ? 'InstaPay' : 'Wallet'}`)
                       : requiresUpfrontTransfer && (isRtl ? `مطلوب تحويله مقدمًا: ${formatEgp(finalTotal, 'ar')}` : `Upfront: ${formatEgp(finalTotal, 'en')}`)}
                   </span>
                 </div>
@@ -939,7 +1061,7 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
                   <strong>{formatEgp(requiredUpfrontAmount, isRtl ? 'ar' : 'en')}</strong>
                 </div>
                 
-                {paymentMethod !== 'WALLET' && (
+                {!isShippingPrepay && paymentMethod !== 'WALLET' && (
                   <div className="checkout-transfer-method">
                     <div className="checkout-transfer-method-heading">
                       <span className="checkout-transfer-method-icon p-1 bg-white border border-[#e2e8f0]">
@@ -981,7 +1103,7 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
                     </p>
                   </div>
                 )}
-                {paymentMethod !== 'INSTAPAY' && (
+                {!isShippingPrepay && paymentMethod !== 'INSTAPAY' && (
                   <div className="checkout-transfer-method">
                     <div className="checkout-transfer-method-heading">
                       <span className="checkout-transfer-method-icon"><Smartphone size={15} /></span>
@@ -1006,7 +1128,7 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
                   </div>
                 )}
 
-                {copyError && <p role="status" className="text-[11px] text-red-700">{copyError}</p>}
+                {!isShippingPrepay && copyError && <p role="status" className="text-[11px] text-red-700">{copyError}</p>}
                 <div className="checkout-transfer-sender">
                   <div className="checkout-transfer-subheading">
                     <span>02</span>
@@ -1311,9 +1433,9 @@ export function CheckoutForm({ governorates, settings = {}, whatsAppEnabled = fa
           <button
             type="submit"
             aria-describedby={whatsAppEnabled ? 'checkout-whatsapp-notice' : undefined}
-            disabled={items.length === 0 || isSubmitting || isPricing || Boolean(pricingError) || isUploadingProof || (requiresUpfrontTransfer && !proofUploadToken)}
+            disabled={submitDisabled}
             className={`w-full py-4 rounded-full font-semibold text-sm flex items-center justify-center gap-2 shadow-boutique-hover transition-all ${
-              items.length === 0 || isSubmitting || isPricing || Boolean(pricingError) || isUploadingProof || (requiresUpfrontTransfer && !proofUploadToken)
+              submitDisabled
                 ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                 : 'bg-[#532735] text-[#FCF7F8] hover:bg-[#A56A78] hover:text-[#532735]'
             }`}

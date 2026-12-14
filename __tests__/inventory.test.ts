@@ -142,18 +142,33 @@ describe('decrementStockForOrder', () => {
     expect(tx.productColorVariant.findMany).toHaveBeenCalledTimes(1);
     expect(tx.productColorVariant.findMany).toHaveBeenCalledWith({
       where: { id: { in: ['v1', 'v2'] } },
-      include: { product: true },
+      select: { id: true, colorNameEn: true, stock: true, isAvailable: true,
+        product: { select: { nameEn: true, isPublished: true, isArchived: true } } },
     });
 
     // Exactly 2 guarded atomic updates
     expect(tx.productColorVariant.updateMany).toHaveBeenCalledTimes(2);
     expect(tx.productColorVariant.updateMany).toHaveBeenCalledWith({
-      where: { id: 'v1', stock: { gte: 2 } },
+      where: { id: 'v1', stock: { gte: 2 }, isAvailable: true, product: { isPublished: true, isArchived: false } },
       data: { stock: { decrement: 2 } },
     });
     expect(tx.productColorVariant.updateMany).toHaveBeenCalledWith({
-      where: { id: 'v2', stock: { gte: 3 } },
+      where: { id: 'v2', stock: { gte: 3 }, isAvailable: true, product: { isPublished: true, isArchived: false } },
       data: { stock: { decrement: 3 } },
+    });
+  });
+
+  it('uses the transactional quote without reading the inventory again', async () => {
+    const findMany = vi.fn();
+    const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+    const tx = { productColorVariant: { findMany, updateMany } } as unknown as DbClient;
+
+    await expect(decrementStockForOrder([{ productId: 'p1', colorVariantId: 'v1', quantity: 1 }], tx, 'validated-quote'))
+      .rejects.toBeInstanceOf(InventoryUnavailableError);
+    expect(findMany).not.toHaveBeenCalled();
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: 'v1', stock: { gte: 1 }, isAvailable: true, product: { isPublished: true, isArchived: false } },
+      data: { stock: { decrement: 1 } },
     });
   });
 

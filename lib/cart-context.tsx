@@ -49,6 +49,7 @@ interface CartContextType {
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 const CART_STORAGE_KEY = 'orlina_guest_cart_v1';
+const QUOTE_REFRESH_INTERVAL = 5 * 60 * 1000;
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -56,39 +57,37 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
   const [pricingVersion, setPricingVersion] = useState(0);
-  const [pricingState, setPricingState] = useState<{ key: string; data: OfferPricing | null; error: string }>({ key: '', data: null, error: '' });
+  const [pricingState, setPricingState] = useState<{ key: string; data: OfferPricing | null; error: string; checkedAt: number }>({ key: '', data: null, error: '', checkedAt: 0 });
   const refreshPricing = useCallback(() => setPricingVersion(value => value + 1), []);
-  const requestBody = JSON.stringify({ items: items.map(item => ({ colorVariantId: item.colorVariantId, quantity: item.quantity })) });
+  const requestBody = items.length ? JSON.stringify({ pricingOnly: true, items: items.map(item => ({ colorVariantId: item.colorVariantId, quantity: item.quantity })) }) : '';
   const pricingKey = requestBody + ':' + pricingVersion;
+  const pricingVisible = isOpen || pathname === '/checkout';
 
   useEffect(() => {
-    if (requestBody === '{"items":[]}') return;
+    if (!pricingVisible || !requestBody) return;
+    if (pricingState.key === pricingKey && Date.now() - pricingState.checkedAt < QUOTE_REFRESH_INTERVAL) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
         const response = await fetch('/api/cart/quote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: requestBody, signal: controller.signal });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || 'Could not verify current prices.');
-        if (!controller.signal.aborted) setPricingState({ key: pricingKey, data, error: '' });
+        if (!controller.signal.aborted) setPricingState({ key: pricingKey, data, error: '', checkedAt: Date.now() });
       } catch (error) {
-        if (!controller.signal.aborted) setPricingState({ key: pricingKey, data: null, error: error instanceof Error ? error.message : 'Could not verify current prices.' });
+        if (!controller.signal.aborted) setPricingState({ key: pricingKey, data: null, error: error instanceof Error ? error.message : 'Could not verify current prices.', checkedAt: Date.now() });
       }
     }, 120);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [requestBody, pricingKey]);
+  }, [requestBody, pricingKey, pricingVisible, pricingState.key, pricingState.checkedAt]);
 
   useEffect(() => {
-    if (!items.length || (!isOpen && pathname !== '/checkout')) return;
-    // A shopper returning to visible pricing should see changes before they submit.
-    let lastRefresh = Date.now();
+    if (!requestBody || !pricingVisible || pricingState.key !== pricingKey) return;
     const refreshOnFocus = () => {
-      if (Date.now() - lastRefresh < 5 * 60 * 1000) return;
-      lastRefresh = Date.now();
-      refreshPricing();
+      if (Date.now() - pricingState.checkedAt >= QUOTE_REFRESH_INTERVAL) refreshPricing();
     };
     window.addEventListener('focus', refreshOnFocus);
     return () => window.removeEventListener('focus', refreshOnFocus);
-  }, [isOpen, items.length, pathname, refreshPricing]);
+  }, [requestBody, pricingVisible, pricingKey, pricingState.key, pricingState.checkedAt, refreshPricing]);
 
 
   // Load from localStorage on mount

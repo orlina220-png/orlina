@@ -5,6 +5,7 @@ import { LockKeyhole } from 'lucide-react';
 import type { Metadata } from 'next';
 import { withDatabaseDiagnostics } from '@/lib/database-diagnostics';
 import { parseWhatsAppSettings, WHATSAPP_SETTINGS_KEY } from '@/lib/whatsapp-settings';
+import { CHECKOUT_SHIPPING_TAG, readPublicData } from '@/lib/public-cache';
 
 export const metadata: Metadata = {
   title: 'Complete Your Order',
@@ -15,13 +16,14 @@ export const dynamic = 'force-dynamic';
 
 async function CheckoutPage() {
   const [governorates, paymentSettings] = await Promise.all([
-    prisma.shippingGovernorate.findMany({
+    readPublicData('checkout-active-governorates-v1', [CHECKOUT_SHIPPING_TAG], 300, () => prisma.shippingGovernorate.findMany({
+      where: { isActive: true },
       orderBy: { displayOrder: 'asc' },
       select: {
         id: true, code: true, nameEn: true, nameAr: true, shippingFee: true,
         estimatedDaysEn: true, estimatedDaysAr: true, isActive: true, requiresShippingPrepayment: true,
       },
-    }),
+    })),
     prisma.siteSetting.findMany({
       where: { key: { in: ['instapay_account', 'instapay_name', 'instapay_payment_link', 'wallet_number', 'wallet_name', WHATSAPP_SETTINGS_KEY] } },
       select: { key: true, value: true },

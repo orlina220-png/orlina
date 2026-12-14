@@ -62,7 +62,7 @@ describe('offer checkout integration', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ finalTotal: 2015 });
     expect(mocks.createOrder).toHaveBeenCalledWith({ data: expect.objectContaining({ subtotal: 2000, discountTotal: 50, shippingFee: 65, finalTotal: 2015 }) });
-    expect(mocks.stock).toHaveBeenCalledWith([{ productId: 'bag', colorVariantId: 'red', quantity: 4 }], expect.anything());
+    expect(mocks.stock).toHaveBeenCalledWith([{ productId: 'bag', colorVariantId: 'red', quantity: 4 }], expect.anything(), 'validated-quote');
   });
   it('schedules a push notification for the admin after a successful order', async () => {
     const response = await POST(request());
@@ -96,7 +96,7 @@ describe('offer checkout integration', () => {
       internalNotes: expect.stringContaining('Buy one get two'),
       items: { create: [expect.objectContaining({ quantity: 3, subtotal: 1500, unitPrice: 500 })] },
     }) });
-    expect(mocks.stock).toHaveBeenCalledWith([{ productId: 'bag', colorVariantId: 'red', quantity: 3 }], expect.anything());
+    expect(mocks.stock).toHaveBeenCalledWith([{ productId: 'bag', colorVariantId: 'red', quantity: 3 }], expect.anything(), 'validated-quote');
     expect(mocks.createWhatsAppConfirmation).not.toHaveBeenCalled();
     expect(mocks.whatsappDispatch).not.toHaveBeenCalled();
   });

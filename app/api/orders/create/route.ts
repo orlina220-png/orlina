@@ -83,6 +83,8 @@ async function createOrder(req: NextRequest) {
       items,
       idempotencyKey,
       expectedSubtotal,
+      expectedShippingFee,
+      expectedShippingPrepayment,
       whatsAppConsent,
       preferredLanguage,
     } = body;
@@ -137,6 +139,10 @@ async function createOrder(req: NextRequest) {
     if (expectedSubtotal !== undefined && (typeof expectedSubtotal !== 'number' || !Number.isFinite(expectedSubtotal) || expectedSubtotal < 0)) {
       return NextResponse.json({ error: 'Invalid checkout total.' }, { status: 400 });
     }
+    if ((expectedShippingFee !== undefined && (typeof expectedShippingFee !== 'number' || !Number.isFinite(expectedShippingFee) || expectedShippingFee < 0)) ||
+        (expectedShippingPrepayment !== undefined && typeof expectedShippingPrepayment !== 'boolean')) {
+      return NextResponse.json({ error: 'Invalid checkout shipping details.' }, { status: 400 });
+    }
 
     if (paymentMethod !== 'COD' && (typeof proofUploadToken !== 'string' || !proofUploadToken.trim())) {
       return NextResponse.json(
@@ -174,11 +180,12 @@ async function createOrder(req: NextRequest) {
     // 5. Fetch authoritative governorate shipping fee from database
     const governorate = await prisma.shippingGovernorate.findUnique({
       where: { code: governorateCode.toLowerCase().trim() },
+      select: { code: true, nameEn: true, nameAr: true, shippingFee: true, isActive: true, requiresShippingPrepayment: true },
     });
 
     if (!governorate || !governorate.isActive) {
       return NextResponse.json(
-        { error: 'Delivery is currently unavailable to the selected governorate.' },
+        { error: 'Delivery is currently unavailable to the selected governorate.', code: 'SHIPPING_CHANGED' },
         { status: 400 }
       );
     }
@@ -186,6 +193,13 @@ async function createOrder(req: NextRequest) {
     // Some governorates require COD customers to transfer the delivery fee first. The setting is
     // read from the database here, so a stale checkout page can never skip the receipt.
     const shippingPrepaymentRequired = requiresShippingPrepayment(governorate, paymentMethod);
+    if ((expectedShippingFee !== undefined && roundEgp(expectedShippingFee) !== roundEgp(governorate.shippingFee)) ||
+        (expectedShippingPrepayment !== undefined && expectedShippingPrepayment !== shippingPrepaymentRequired)) {
+      return NextResponse.json({
+        error: 'Delivery fees or payment requirements changed. Review the updated amount before placing your order.',
+        code: 'SHIPPING_CHANGED',
+      }, { status: 409 });
+    }
     const requiresTransfer = paymentMethod !== 'COD' || shippingPrepaymentRequired;
     if (shippingPrepaymentRequired) {
       const prepaymentError = (error: string) => NextResponse.json(
@@ -211,7 +225,7 @@ async function createOrder(req: NextRequest) {
       // Prices, active promotions and stock are resolved server-side at order time.
       const quote = await quoteCart(parsedItems.data, tx);
       if (expectedSubtotal !== undefined && Math.round(expectedSubtotal * 100) !== Math.round(quote.total * 100)) {
-        throw new CartQuoteError('Prices or offers changed. Review the updated total and place your order again.', 409);
+        throw new CartQuoteError('Prices or offers changed. Review the updated total and place your order again.', 409, 'PRICE_CHANGED');
       }
       const validatedItems = quote.lines.map(line => ({ ...line, unitPrice: roundEgp(line.subtotal / line.quantity) }));
       const financials = calculateFinancials({
@@ -227,19 +241,14 @@ async function createOrder(req: NextRequest) {
         ? await validateAndConsumeProofToken(proofUploadToken, tx)
         : null;
 
-      // B. Decrement stock atomically
-      await decrementStockForOrder(
-        validatedItems.map((i) => ({
-          productId: i.productId,
-          colorVariantId: i.colorVariantId,
-          quantity: i.quantity,
-        })),
-        tx
-      );
+      // The quote already validated these variants in this transaction. The conditional
+      // decrement checks availability again as it acquires each stock row's write lock.
+      await decrementStockForOrder(validatedItems.map(({ productId, colorVariantId, quantity }) => ({ productId, colorVariantId, quantity })), tx, 'validated-quote');
 
       // C. Upsert customer
       let customer = await tx.customer.findUnique({
         where: { primaryPhone: normalizedPrimary },
+        select: { id: true },
       });
 
       if (!customer) {
@@ -252,6 +261,7 @@ async function createOrder(req: NextRequest) {
             totalSpent: 0,
             ordersCount: 1,
           },
+          select: { id: true },
         });
       } else {
         await tx.customer.update({
@@ -440,14 +450,14 @@ async function createOrder(req: NextRequest) {
         { status: 503, headers: { 'Cache-Control': 'private, no-store', 'Retry-After': '10' } },
       );
     }
-    if (err instanceof CartQuoteError) return NextResponse.json({ error: err.message, ...(err.status === 409 && err.message.startsWith('Prices or offers') ? { code: 'PRICE_CHANGED' } : {}) }, { status: err.status });
     const proofConflict = err instanceof PaymentProofTokenError;
     const writeConflict = err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
-    if (checkoutKey && (proofConflict || writeConflict)) {
+    if (checkoutKey && (proofConflict || writeConflict || err instanceof CartQuoteError || err instanceof InventoryUnavailableError)) {
       const replay = await replayOrder(checkoutKey, normalizedPrimary).catch(() => null);
       if (replay) return replay;
     }
-    if (proofConflict) return NextResponse.json({ error: err.message }, { status: 409 });
+    if (err instanceof CartQuoteError) return NextResponse.json({ error: err.message, code: err.code }, { status: err.status });
+    if (proofConflict) return NextResponse.json({ error: err.message, code: 'PROOF_UNAVAILABLE' }, { status: 409 });
     // Another customer bought the last unit first; the transaction rolled back, so nothing was charged.
     if (err instanceof InventoryUnavailableError) return NextResponse.json({ error: err.message, code: 'OUT_OF_STOCK' }, { status: 409 });
     console.error('Order creation error:', err instanceof Error ? err.name : 'UnknownError');

@@ -10,8 +10,10 @@ const mocks = vi.hoisted(() => ({
   deleteGovernorate: vi.fn(),
   createAuditLog: vi.fn(),
   transaction: vi.fn(),
+  revalidateTag: vi.fn(),
 }));
 
+vi.mock('next/cache', () => ({ revalidateTag: mocks.revalidateTag }));
 vi.mock('@/lib/auth', () => ({ getAdminSession: mocks.getAdminSession }));
 vi.mock('@/lib/prisma', () => ({ prisma: { $transaction: mocks.transaction } }));
 
@@ -74,6 +76,7 @@ describe('admin shipping API', () => {
       }),
     });
     expect(mocks.createAuditLog).toHaveBeenCalled();
+    expect(mocks.revalidateTag).toHaveBeenCalledWith('checkout-shipping', { expire: 0 });
   });
 
   it('rejects unauthenticated governorate updates', async () => {

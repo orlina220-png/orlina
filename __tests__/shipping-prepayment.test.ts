@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { InventoryUnavailableError } from '@/lib/inventory';
 import { calculateFinancials } from '@/lib/money';
 import { requiresShippingPrepayment } from '@/lib/shipping-prepayment';
 
@@ -99,6 +100,25 @@ describe('delivery fee paid in advance per governorate', () => {
     expect(mocks.createPayment).toHaveBeenCalledWith({ data: expect.objectContaining({ method: 'COD', amountClaimed: 85, transferFromName: 'Test Account Holder', transferFromAccount: '01098765432' }) });
     expect(mocks.updateProof).toHaveBeenCalledWith({ where: { id: 'proof-1', paymentId: null, isUsed: false, expiresAt: { gt: expect.any(Date) } }, data: { paymentId: 'payment-1', isUsed: true } });
     expect(mocks.notification).toHaveBeenCalledWith({ data: expect.objectContaining({ messageEn: expect.stringContaining('delivery fee 85 EGP transferred in advance') }) });
+  });
+
+  it.each([{ expectedShippingFee: 65 }, { expectedShippingPrepayment: false }])('refuses stale shipping terms before consuming a proof: %o', async changes => {
+    const response = await POST(request({ ...proofFields, ...changes }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'SHIPPING_CHANGED' });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.proof).not.toHaveBeenCalled();
+  });
+
+  it('returns the order when a concurrent identical request already bought the last unit', async () => {
+    mocks.existing.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      primaryPhone: '01012345678', orderNumber: 'ORL-TEST', trackingToken: 'track',
+    });
+    mocks.stock.mockRejectedValueOnce(new InventoryUnavailableError('Stock changed'));
+    const response = await POST(request({ ...proofFields, idempotencyKey: 'same-checkout' }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ orderNumber: 'ORL-TEST', trackingToken: 'track' });
+    expect(mocks.createOrder).not.toHaveBeenCalled();
   });
 
   it('keeps ordinary COD governorates receipt-free and ignores a stray upload token', async () => {

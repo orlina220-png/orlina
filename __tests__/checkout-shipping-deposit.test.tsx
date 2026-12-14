@@ -227,6 +227,36 @@ describe('checkout payment requirements', () => {
     expect(container.querySelector('img[alt="Payment transfer screenshot"]')?.getAttribute('src')).toBe('blob:receipt');
   });
 
+  it('discards a proof upload that completes after the transfer method changes', async () => {
+    let resolveUpload!: (response: unknown) => void;
+    mocks.fetch.mockReturnValueOnce(new Promise(resolve => { resolveUpload = resolve; }));
+    render();
+    act(() => container.querySelector<HTMLInputElement>('input[value="INSTAPAY"]')!.click());
+    await upload();
+    const signal = mocks.fetch.mock.calls[0][1].signal;
+    act(() => container.querySelector<HTMLInputElement>('input[value="WALLET"]')!.click());
+    expect(signal.aborted).toBe(true);
+    await act(async () => { resolveUpload({ ok: true, json: async () => ({ uploadToken: 'old-channel-proof' }) }); });
+    expect(submitButton().disabled).toBe(true);
+    expect(container.querySelector('img[alt="Payment transfer screenshot"]')).toBeNull();
+  });
+
+  it('keeps the same order reference when retrying an ambiguous response after editing', async () => {
+    mocks.fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ orderNumber: 'ORL-1', trackingToken: 'track-1' }) });
+    render();
+    fillCustomer();
+    const submit = () => act(async () => { container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await submit();
+    fillCustomer({ buildingDetails: 'Unit 12' });
+    await submit();
+    const [first, second] = mocks.fetch.mock.calls.map(call => JSON.parse(call[1].body));
+    expect(second.buildingDetails).toBe('Unit 12');
+    expect(first.idempotencyKey).toEqual(expect.any(String));
+    expect(second.idempotencyKey).toBe(first.idempotencyKey);
+    expect(mocks.push).toHaveBeenCalledOnce();
+  });
+
   describe('governorates that require the delivery fee in advance', () => {
     const prepayGovernorates = [governorates[0], { ...governorates[1], requiresShippingPrepayment: true }];
     const renderPrepay = () => act(() => root.render(<CheckoutForm governorates={prepayGovernorates} settings={settings} />));
@@ -254,8 +284,8 @@ describe('checkout payment requirements', () => {
       expect(container.querySelector('.checkout-transfer-amount strong')!.textContent).toBe('85 EGP');
       expect(container.querySelector('#checkout-transfer-title')!.textContent).toBe('Delivery fee in advance');
       expect(container.querySelector('#proofUpload')).not.toBeNull();
-      expect(container.textContent).toContain('merchant@instapay');
-      expect(container.textContent).toContain('01098765432');
+      expect(container.textContent).not.toContain('merchant@instapay');
+      expect(container.textContent).not.toContain('01098765432');
       expect(submitButton().disabled).toBe(true);
 
       fillCustomer();
@@ -274,6 +304,32 @@ describe('checkout payment requirements', () => {
         transferFromName: 'Test Account Holder',
         transferFromAccount: '01098765432',
       });
+    });
+
+    it('keeps COD deposit channel selection and details inside Payment Method', () => {
+      renderPrepay();
+      chooseAlexandria();
+      act(() => container.querySelector<HTMLButtonElement>('#checkoutOpenPaymentBtn')!.click());
+
+      const modal = document.getElementById('paymentMethodFullPage')!;
+      expect(modal.textContent).toContain('merchant@instapay');
+      expect(container.textContent).not.toContain('merchant@instapay');
+
+      const walletOption = Array.from(modal.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'))
+        .find(button => button.textContent?.includes('Mobile Wallet'));
+      expect(walletOption).toBeDefined();
+      act(() => walletOption!.click());
+
+      expect(walletOption!.getAttribute('aria-pressed')).toBe('true');
+      expect(modal.textContent).toContain('01098765432');
+      expect(container.textContent).not.toContain('01098765432');
+
+      const confirmButton = Array.from(modal.querySelectorAll<HTMLButtonElement>('button'))
+        .find(button => button.textContent?.includes('Confirm & Return to Checkout'));
+      act(() => confirmButton!.click());
+
+      expect(modal.classList.contains('is-open')).toBe(false);
+      expect(container.textContent).toContain('Wallet');
     });
 
     it('shows the Arabic delivery-fee prompt', () => {

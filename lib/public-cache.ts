@@ -7,6 +7,7 @@ export const RELATED_TAG = 'store-related';
 export const PRODUCT_DETAILS_TAG = 'store-product-details';
 export const PUBLIC_SETTINGS_TAG = 'store-public-settings';
 export const PUBLIC_OFFERS_TAG = 'store-public-offers';
+export const CHECKOUT_SHIPPING_TAG = 'checkout-shipping';
 
 export function productTag(slug: string) {
   return `product:${encodeURIComponent(slug)}`;

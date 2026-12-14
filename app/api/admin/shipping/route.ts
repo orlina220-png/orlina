@@ -4,6 +4,7 @@ import { getAdminSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { roundEgp } from '@/lib/money';
 import { DELIVERY_TIME_AR, DELIVERY_TIME_EN } from '@/lib/delivery-time';
+import { CHECKOUT_SHIPPING_TAG, invalidatePublicData } from '@/lib/public-cache';
 
 const governorateSchema = z.object({
   id: z.string().min(1),
@@ -81,6 +82,7 @@ export async function PUT(request: NextRequest) {
       });
     });
 
+    invalidatePublicData(CHECKOUT_SHIPPING_TAG);
     return NextResponse.json({ success: true, message: 'Shipping settings updated' });
   } catch (error) {
     console.error('Shipping update error:', error);
@@ -127,6 +129,7 @@ export async function POST(request: NextRequest) {
       return created;
     });
 
+    invalidatePublicData(CHECKOUT_SHIPPING_TAG);
     return NextResponse.json({ success: true, governorate }, { status: 201 });
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
@@ -162,6 +165,7 @@ export async function DELETE(request: NextRequest) {
     });
 
     if (!deleted) return NextResponse.json({ error: 'Governorate not found.' }, { status: 404 });
+    invalidatePublicData(CHECKOUT_SHIPPING_TAG);
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('Shipping governorate deletion failed:', error);
