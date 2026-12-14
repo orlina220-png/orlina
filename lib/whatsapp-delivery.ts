@@ -67,7 +67,8 @@ async function claimJob(job: WhatsAppMessage, settings: WhatsAppSettings) {
     }
     const claim = await tx.whatsAppMessage.updateMany({ where, data: { status: 'SENDING', attempts: { increment: 1 }, lastAttemptAt: now, lastError: null } });
     if (claim.count !== 1) return null;
-    const items = template ? await tx.orderItem.findMany({ where: { orderId: order.id }, orderBy: { id: 'asc' } }) : [];
+    const items = template ? await tx.orderItem.findMany({ where: { orderId: order.id }, orderBy: { id: 'asc' },
+      select: { productNameEn: true, productNameAr: true, colorNameEn: true, colorNameAr: true, quantity: true, unitPrice: true, subtotal: true } }) : [];
     return { order, items, recipient: confirmation.consentPhone! };
   });
 }
@@ -169,14 +170,27 @@ export async function prepareDueWhatsAppOrders(settings: WhatsAppSettings, now: 
 
 export async function runWhatsAppJobs() {
   const now = new Date();
-  const settings = await getWhatsAppSettings();
-  const stock = await prepareDueWhatsAppOrders(settings, now);
-  await prisma.whatsAppMessage.updateMany({ where: { status: 'SENDING', lastAttemptAt: { lte: new Date(now.getTime() - 10 * 60_000) } },
+  const interrupted = new Date(now.getTime() - 10 * 60_000);
+  // The five-minute safety sweep must still notice webhooks, retries, reminders, abandoned
+  // dispatches and expirations, including when there has been no storefront traffic.
+  const [due] = await prisma.$queryRaw<{ orders: boolean; queued: boolean; interrupted: boolean; retention: boolean }[]>`
+    SELECT
+      (EXISTS (SELECT 1 FROM "WhatsAppOrderConfirmation" WHERE "responseStatus" = 'PENDING' AND "expiresAt" <= ${now})
+        OR EXISTS (SELECT 1 FROM "WhatsAppOrderConfirmation" WHERE "responseStatus" = 'PENDING'
+          AND "nextReminderAt" <= ${now} AND "expiresAt" > ${now} AND "consentRevokedAt" IS NULL)) AS orders,
+      EXISTS (SELECT 1 FROM "WhatsAppMessage" WHERE status = 'QUEUED' AND "availableAt" <= ${now}) AS queued,
+      EXISTS (SELECT 1 FROM "WhatsAppMessage" WHERE status = 'SENDING' AND "lastAttemptAt" <= ${interrupted}) AS interrupted,
+      EXISTS (SELECT 1 FROM "WhatsAppWebhookEvent" WHERE "purgeAfter" <= ${now}) AS retention`;
+  const settings = due.orders || due.queued ? await getWhatsAppSettings() : null;
+  const stock = due.orders && settings ? await prepareDueWhatsAppOrders(settings, now) : new Set<string>();
+  if (due.interrupted) await prisma.whatsAppMessage.updateMany({ where: { status: 'SENDING', lastAttemptAt: { lte: interrupted } },
     data: { status: 'UNKNOWN', lastError: 'Dispatch was interrupted. Meta may have accepted the message.' } });
   // The retention deadline is only set for new webhook records. Historical events have no deadline.
-  await prisma.$executeRaw`DELETE FROM "WhatsAppWebhookEvent" WHERE id IN (
+  if (due.retention) await prisma.$executeRaw`DELETE FROM "WhatsAppWebhookEvent" WHERE id IN (
     SELECT id FROM "WhatsAppWebhookEvent" WHERE "purgeAfter" <= ${now} ORDER BY "purgeAfter" LIMIT 500
   )`;
+  // Preparing orders above can itself enqueue a reminder.
+  if (!settings) return stock;
   const jobs = await prisma.whatsAppMessage.findMany({ where: { status: 'QUEUED', availableAt: { lte: now } },
     orderBy: { availableAt: 'asc' }, take: 12 });
   for (const job of jobs) {

@@ -65,37 +65,42 @@ function getPaymentMethodCopy(paymentMethod: string): BilingualCopy {
 export default async function TrackOrderPage({ searchParams }: Props) {
   const { token, order: orderNumber, phone } = await searchParams;
 
-  let order: Prisma.OrderGetPayload<{
-    include: {
-      items: true;
-      payment: { include: { proof: { select: { id: true } } } };
-    };
-  }> | null = null;
+  const select = {
+    orderNumber: true, trackingToken: true, orderStatus: true, createdAt: true, cancellationReason: true,
+    customerName: true, primaryPhone: true, secondaryPhone: true, governorateNameAr: true, governorateNameEn: true,
+    city: true, streetAddress: true, buildingDetails: true, deliveryNotes: true, subtotal: true, shippingFee: true,
+    paymentMethod: true, paymentStatus: true, finalTotal: true, requiredDeposit: true, verifiedDeposit: true, remainingDue: true,
+    items: { select: { id: true, productNameEn: true, productNameAr: true, colorHex: true, colorNameEn: true,
+      colorNameAr: true, productImage: true, quantity: true, unitPrice: true, subtotal: true } },
+    payment: { select: { amountClaimed: true, proof: { select: { id: true } } } },
+  } satisfies Prisma.OrderSelect;
+  let order: Prisma.OrderGetPayload<{ select: typeof select }> | null = null;
+  const reference = typeof orderNumber === 'string' && orderNumber.length <= 128 ? orderNumber.trim() : '';
 
-  const reference = typeof orderNumber === 'string' ? orderNumber.trim() : '';
-  const include = { items: true, payment: { include: { proof: { select: { id: true } } } } } as const;
-
-  if (reference && typeof token === 'string' && token.trim()) {
+  if (reference && typeof token === 'string' && token.length > 256) {
+    // Invalid tokens must not fall back to the phone lookup.
+    order = null;
+  } else if (reference && typeof token === 'string' && token.trim()) {
     // Secure tokenized lookup
     order = await prisma.order.findFirst({
       where: {
         orderNumber: reference,
         trackingToken: token.trim(),
       },
-      include,
+      select,
     });
   } else if (reference && typeof phone === 'string' && isValidEgyptianPhone(phone)) {
     const normalizedPhone = normalizeEgyptianPhone(phone);
     order = await prisma.order.findFirst({
       where: { orderNumber: reference, primaryPhone: normalizedPhone },
-      include,
+      select,
     });
 
     if (!order) {
       // Historical admin edits may have stored a formatted phone number.
       const legacy = await prisma.order.findUnique({ where: { orderNumber: reference }, select: { primaryPhone: true } });
       if (legacy && legacy.primaryPhone !== normalizedPhone && normalizeEgyptianPhone(legacy.primaryPhone) === normalizedPhone) {
-        order = await prisma.order.findFirst({ where: { orderNumber: reference, primaryPhone: legacy.primaryPhone }, include });
+        order = await prisma.order.findFirst({ where: { orderNumber: reference, primaryPhone: legacy.primaryPhone }, select });
       }
     }
   }

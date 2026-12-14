@@ -10,13 +10,19 @@ export const dynamic = 'force-dynamic';
 
 export default async function CustomerReceiptPage({ searchParams }: Props) {
   const { order: orderNumber, token } = await searchParams;
-  if (!orderNumber || !token) notFound();
+  if (typeof orderNumber !== 'string' || !orderNumber.trim() || orderNumber.length > 128 ||
+      typeof token !== 'string' || !token.trim() || token.length > 256) notFound();
 
   const order = await prisma.order.findFirst({
     where: { orderNumber: orderNumber.trim(), trackingToken: token.trim() },
-    include: {
-      items: true,
-      payment: { include: { proof: { select: { id: true } } } },
+    select: {
+      orderNumber: true, trackingToken: true, customerName: true, primaryPhone: true, city: true, streetAddress: true,
+      deliveryNotes: true, subtotal: true, shippingFee: true, finalTotal: true, paymentMethod: true, paymentStatus: true,
+      requiredDeposit: true, verifiedDeposit: true, remainingDue: true,
+      id: true, createdAt: true, secondaryPhone: true, governorateNameAr: true, buildingDetails: true,
+      orderStatus: true, discountTotal: true,
+      items: { select: { id: true, productNameAr: true, colorNameAr: true, sku: true, quantity: true, unitPrice: true, subtotal: true } },
+      payment: { select: { amountClaimed: true, proof: { select: { id: true } } } },
     },
   });
   if (!order) notFound();

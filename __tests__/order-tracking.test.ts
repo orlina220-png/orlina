@@ -19,6 +19,15 @@ describe('order tracking privacy', () => {
     expect(order.findUnique).not.toHaveBeenCalled();
   });
 
+  it('rejects oversized credentials and asks only for proof metadata on a token lookup', async () => {
+    await render({ order: 'ORL-TEST', token: 'a'.repeat(500), phone: '01001234567' });
+    expect(order.findFirst).not.toHaveBeenCalled();
+    await render({ order: 'ORL-TEST', token: 'valid-format' });
+    const { select } = order.findFirst.mock.calls[0][0];
+    expect(select.payment.select).toEqual({ amountClaimed: true, proof: { select: { id: true } } });
+    expect(select).not.toHaveProperty('email');
+  });
+
   it('uses the full normalized number for the lookup', async () => {
     await render({ order: 'ORL-TEST', phone: '+20 100 123 4567' });
     expect(order.findFirst).toHaveBeenCalledWith(expect.objectContaining({

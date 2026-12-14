@@ -20,7 +20,8 @@ export const metadata: Metadata = {
 export default async function OrderConfirmationPage({ searchParams }: Props) {
   const { order: orderNumber, token } = await searchParams;
 
-  if (!orderNumber || !token) {
+  if (typeof orderNumber !== 'string' || !orderNumber.trim() || orderNumber.length > 128 ||
+      typeof token !== 'string' || !token.trim() || token.length > 256) {
     notFound();
   }
 
@@ -29,9 +30,14 @@ export default async function OrderConfirmationPage({ searchParams }: Props) {
       orderNumber,
       trackingToken: token,
     },
-    include: {
-      items: true,
-      payment: { include: { proof: { select: { id: true } } } },
+    select: {
+      orderNumber: true, trackingToken: true, customerName: true, primaryPhone: true, city: true, streetAddress: true,
+      deliveryNotes: true, subtotal: true, shippingFee: true, finalTotal: true, paymentMethod: true, paymentStatus: true,
+      requiredDeposit: true, verifiedDeposit: true, remainingDue: true,
+      governorateNameEn: true,
+      items: { select: { id: true, productNameEn: true, colorNameEn: true, colorHex: true, productImage: true,
+        quantity: true, unitPrice: true, subtotal: true } },
+      payment: { select: { amountClaimed: true, proof: { select: { id: true } } } },
     },
   });
 

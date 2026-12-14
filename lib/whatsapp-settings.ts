@@ -57,7 +57,7 @@ export function parseWhatsAppSettings(value?: string): WhatsAppSettings {
 }
 
 export async function getWhatsAppSettings(db: Pick<DbTransaction, 'siteSetting'> = prisma): Promise<WhatsAppSettings> {
-  const setting = await db.siteSetting.findUnique({ where: { key: WHATSAPP_SETTINGS_KEY } });
+  const setting = await db.siteSetting.findUnique({ where: { key: WHATSAPP_SETTINGS_KEY }, select: { value: true } });
   return parseWhatsAppSettings(setting?.value);
 }
 
