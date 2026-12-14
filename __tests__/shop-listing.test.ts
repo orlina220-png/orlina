@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   productFindMany: vi.fn(),
+  window: vi.fn(),
   indexProducts: vi.fn(),
   queryRaw: vi.fn(),
 }));
@@ -43,9 +44,11 @@ function product(index: number, overrides: Record<string, unknown> = {}) {
 describe('getShopListing', () => {
   beforeEach(() => {
     mocks.indexProducts.mockReset();
+    mocks.window.mockReset();
   mocks.productFindMany.mockReset().mockImplementation(async ({where}) =>
     (await mocks.indexProducts()).filter((p: { id: string }) => where.id.in.includes(p.id)));
     mocks.queryRaw.mockReset().mockImplementation(async (sql: TemplateStringsArray) => {
+    if (sql[0].includes('WITH visible')) return [await mocks.window()];
     if (!sql[0].includes('json_build_array')) return [];
     return (await mocks.indexProducts()).map((p: ReturnType<typeof product>) => ({
       ...p, colors: p.colorVariants.map(v => [v.colorNameEn, v.colorNameAr, v.colorHex]),
@@ -55,11 +58,15 @@ describe('getShopListing', () => {
 
   it('returns one page of products with the full total and colour list', async () => {
     mocks.indexProducts.mockResolvedValue(Array.from({ length: 60 }, (_, index) => product(index)));
+    mocks.window.mockResolvedValueOnce({
+      ids: Array.from({ length: 24 }, (_, i) => 'p' + i), total: 60,
+      availableColors: [{hex:'#000000'}, {hex:'#ff0000'}],
+    }).mockResolvedValueOnce({ ids: Array.from({ length: 12 }, (_, i) => 'p' + (48 + i)), total: 60, availableColors: [] });
     const first = await getShopListing({ offset: 0, limit: 24 });
     expect(first.products.map((item) => item.id)).toEqual(Array.from({ length: 24 }, (_, index) => `p${index}`));
     expect(first.total).toBe(60);
     expect(first.availableColors.map((color) => color.hex)).toEqual(['#000000', '#ff0000']);
-    const index = mocks.queryRaw.mock.calls.find(([sql]) => sql[0].includes('json_build_array'));
+    const index = mocks.queryRaw.mock.calls.find(([sql]) => sql[0].includes('WITH visible'));
     expect(index?.[0][0]).not.toContain('ProductImage');
     expect(mocks.productFindMany.mock.calls[0][0].where.id.in).toHaveLength(24);
 
@@ -67,13 +74,15 @@ describe('getShopListing', () => {
     expect(last.products.map((item) => item.id)).toEqual(Array.from({ length: 12 }, (_, index) => `p${index + 48}`));
   });
 
-  it('filters by colour and sorts best sellers first before paging', async () => {
+  it('hydrates cards in the order returned by the database window', async () => {
     mocks.indexProducts.mockResolvedValue([
       product(0),
       product(1),
       product(2, { isBestSeller: true }),
       product(3, { isBestSeller: true }),
     ]);
+    mocks.window.mockResolvedValueOnce({ ids: ['p1','p3'], total: 2, availableColors: [{},{}] })
+      .mockResolvedValueOnce({ ids: ['p2','p3'], total: 4, availableColors: [] });
     const red = await getShopListing({ color: '#ff0000', offset: 0, limit: 24 });
     expect(red.products.map((item) => item.id)).toEqual(['p1', 'p3']);
     expect(red.total).toBe(2);

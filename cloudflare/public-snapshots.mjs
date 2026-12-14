@@ -1,7 +1,7 @@
 // SQLite-backed DO storage preserves selected public projections across idle eviction.
 // Fixed slots bound storage even when arbitrary product URLs and filters are requested.
 // Hash collisions can only evict another entry. Every read checks the full key and tags.
-const fixed = new Set(['home', 'shop-index', 'categories', 'public-settings', 'returns-policy',
+const fixed = new Set(['home', 'shop-index', 'sale-index', 'categories', 'public-settings', 'returns-policy',
   'shipping-policy', 'store-layout', 'checkout-active-governorates-v1', 'sitemap']);
 
 function slot(text) {

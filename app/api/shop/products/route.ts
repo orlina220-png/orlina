@@ -17,8 +17,8 @@ function cleanInt(value: string | null, fallback: number, min: number, max: numb
 }
 
 /**
- * Next slice of the /shop grid (progressive loading). Reads the same cached catalog data as the
- * page itself, so scrolling adds no database queries, and the response is shared through the CDN.
+ * Next slice of the /shop grid (progressive loading). Shares the page's tagged queries and edge cache.
+ * An unseen window loads its ids, palette and selected cards once.
  */
 export const GET = withDatabaseDiagnostics('api.shop.products.GET', async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
