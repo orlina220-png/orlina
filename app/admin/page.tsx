@@ -58,20 +58,28 @@ async function AdminOverviewPage({ searchParams }: AdminOverviewPageProps) {
     ${dateRange.gte ? Prisma.sql`AND "createdAt" >= ${dateRange.gte}` : Prisma.empty}
     ${dateRange.lt ? Prisma.sql`AND "createdAt" < ${dateRange.lt}` : Prisma.empty}`;
   type Overview = {
-    totalOrders: number; pendingOrders: number; confirmedOrders: number; deliveredOrders: number;
-    cancelledOrders: number; totalRevenue: number; pendingProofs: number;
+    totalOrders: number; pendingOrders: number; confirmedOrders: number; shippedOrders: number;
+    deliveredOrders: number; cancelledOrders: number; returnedOrders: number;
+    pendingTotal: number; shippedTotal: number; deliveredTotal: number; cancelledTotal: number; returnedTotal: number;
+    pendingProofs: number;
     recentOrders: Pick<Order, 'id' | 'orderNumber' | 'customerName' | 'governorateNameEn' | 'paymentMethod' | 'orderStatus' | 'finalTotal'>[];
     lowStockVariants: { id: string; stock: number; colorHex: string; colorNameEn: string; productName: string }[];
   };
   // A single statement provides one consistent snapshot. Date filters never constrain current stock.
-  const [{ totalOrders, pendingOrders, confirmedOrders, deliveredOrders, cancelledOrders,
-    totalRevenue, pendingProofs, recentOrders, lowStockVariants }] = await prisma.$queryRaw<Overview[]>`
+  const [{ totalOrders, pendingOrders, confirmedOrders, shippedOrders, deliveredOrders, cancelledOrders, returnedOrders,
+    pendingTotal, shippedTotal, deliveredTotal, cancelledTotal, returnedTotal, pendingProofs, recentOrders, lowStockVariants }] = await prisma.$queryRaw<Overview[]>`
     SELECT count(*)::int AS "totalOrders",
       (count(*) FILTER (WHERE "orderStatus" = 'PENDING'))::int AS "pendingOrders",
       (count(*) FILTER (WHERE "orderStatus" = 'CONFIRMED'))::int AS "confirmedOrders",
+      (count(*) FILTER (WHERE "orderStatus" = 'SHIPPED'))::int AS "shippedOrders",
       (count(*) FILTER (WHERE "orderStatus" = 'DELIVERED'))::int AS "deliveredOrders",
       (count(*) FILTER (WHERE "orderStatus" = 'CANCELLED'))::int AS "cancelledOrders",
-      COALESCE(sum("finalTotal") FILTER (WHERE "orderStatus" <> 'CANCELLED'), 0) AS "totalRevenue",
+      (count(*) FILTER (WHERE "orderStatus" = 'RETURNED'))::int AS "returnedOrders",
+      COALESCE(sum(GREATEST(0, "finalTotal" - "shippingFee")) FILTER (WHERE "orderStatus" = 'PENDING'), 0) AS "pendingTotal",
+      COALESCE(sum(GREATEST(0, "finalTotal" - "shippingFee")) FILTER (WHERE "orderStatus" = 'SHIPPED'), 0) AS "shippedTotal",
+      COALESCE(sum(GREATEST(0, "finalTotal" - "shippingFee")) FILTER (WHERE "orderStatus" = 'DELIVERED'), 0) AS "deliveredTotal",
+      COALESCE(sum(GREATEST(0, "finalTotal" - "shippingFee")) FILTER (WHERE "orderStatus" = 'CANCELLED'), 0) AS "cancelledTotal",
+      COALESCE(sum(GREATEST(0, "finalTotal" - "shippingFee")) FILTER (WHERE "orderStatus" = 'RETURNED'), 0) AS "returnedTotal",
       (SELECT count(*)::int FROM "Payment" ${dates} AND status = 'PENDING_REVIEW') AS "pendingProofs",
       COALESCE((SELECT json_agg(recent) FROM (
         SELECT id, "orderNumber", "customerName", "governorateNameEn", "paymentMethod", "orderStatus", "finalTotal"
@@ -83,6 +91,14 @@ async function AdminOverviewPage({ searchParams }: AdminOverviewPageProps) {
         WHERE v.stock <= 2 AND v."isAvailable" ORDER BY v.stock, v.id LIMIT 5
       ) low), '[]') AS "lowStockVariants"
     FROM "Order" ${dates}`;
+
+  const orderTotals = [
+    { status: 'Pending', count: pendingOrders, total: pendingTotal },
+    { status: 'Shipped', count: shippedOrders, total: shippedTotal },
+    { status: 'Delivered', count: deliveredOrders, total: deliveredTotal },
+    { status: 'Cancelled', count: cancelledOrders, total: cancelledTotal },
+    { status: 'Returned', count: returnedOrders, total: returnedTotal },
+  ];
 
   const dateDescription = hasDateError || (!from && !to) ? 'All dates'
     : from && to ? `${displayDate(from)} – ${displayDate(to)}`
@@ -142,10 +158,21 @@ async function AdminOverviewPage({ searchParams }: AdminOverviewPageProps) {
       </section>
 
       <section className="dashboard-metrics" aria-label="Dashboard statistics">
-        <article className="dashboard-metric is-revenue">
-          <header><h2>Recognized revenue</h2><span className="dashboard-metric-icon"><TrendingUp size={20} aria-hidden="true" /></span></header>
-          <div className="dashboard-metric-value"><span>{new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(totalRevenue)}</span><small>EGP</small></div>
-          <footer><p>Excludes {cancelledOrders} cancelled {cancelledOrders === 1 ? 'order' : 'orders'}</p></footer>
+        <article className="dashboard-metric is-order-totals">
+          <header><h2 id="dashboard-order-totals-title">Order totals</h2><span className="dashboard-metric-icon"><TrendingUp size={20} aria-hidden="true" /></span></header>
+          <table className="dashboard-order-totals" aria-labelledby="dashboard-order-totals-title">
+            <thead><tr><th scope="col">Status</th><th scope="col">Orders</th><th scope="col">Total</th></tr></thead>
+            <tbody>
+              {orderTotals.map(({ status, count, total }) => (
+                <tr key={status}>
+                  <th scope="row">{status}</th>
+                  <td>{count.toLocaleString('en-US')}</td>
+                  <td>{formatEgp(total)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <footer><p>After discounts, excluding shipping</p></footer>
         </article>
         <article className="dashboard-metric is-orders">
           <header><h2>Total orders</h2><span className="dashboard-metric-icon"><ShoppingBag size={20} aria-hidden="true" /></span></header>

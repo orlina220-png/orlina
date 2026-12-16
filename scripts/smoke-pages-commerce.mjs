@@ -62,6 +62,45 @@ try {
   await dashboard.body.cancel();
   console.log('Admin authentication, browser cookie, and private dashboard passed.');
   const adminHeaders = { Cookie: cookie.split(';')[0] };
+
+  // January 15 in Cairo starts at 22:00 UTC on January 14.
+  const firstReportInstant = new Date('2099-01-14T22:00:00.000Z');
+  const reportOrders = [
+    { orderStatus: 'DELIVERED', subtotal: 150, discountTotal: 49.75, shippingFee: 35 },
+    { orderStatus: 'DELIVERED', subtotal: 100, discountTotal: 14.75, shippingFee: 60 },
+    { orderStatus: 'CANCELLED', subtotal: 100, discountTotal: 29.55, shippingFee: 50 },
+    { orderStatus: 'RETURNED', subtotal: 42.55, discountTotal: 0, shippingFee: 80 },
+    { orderStatus: 'PENDING', subtotal: 200, discountTotal: 20, shippingFee: 75 },
+    { orderStatus: 'SHIPPED', subtotal: 240, discountTotal: 25, shippingFee: 45 },
+    { orderStatus: 'CONFIRMED', subtotal: 900, discountTotal: 0, shippingFee: 50 },
+    { orderStatus: 'REFUNDED', subtotal: 800, discountTotal: 0, shippingFee: 50 },
+    { orderStatus: 'DELIVERED', subtotal: 700, discountTotal: 0, shippingFee: 50, createdAt: new Date(firstReportInstant.getTime() - 1) },
+    { orderStatus: 'RETURNED', subtotal: 600, discountTotal: 0, shippingFee: 50, createdAt: new Date('2099-01-15T22:00:00.000Z') },
+  ];
+  await db.order.createMany({ data: reportOrders.map(({ createdAt = firstReportInstant, ...order }, index) => {
+    const finalTotal = order.subtotal - order.discountTotal + order.shippingFee;
+    return {
+      ...order, createdAt, finalTotal, remainingDue: finalTotal, customerName: name,
+      orderNumber: `report-${runId}-${index}`, trackingToken: randomUUID(), paymentMethod: 'COD',
+      primaryPhone: '01000000000', email: 'reports@example.test', governorateCode: area.code,
+      governorateNameEn: area.nameEn, governorateNameAr: area.nameAr, city: 'Test City', streetAddress: 'Example test address',
+    };
+  }) });
+  const reportUrl = '/admin?from=2099-01-15&to=2099-01-15';
+  async function checkStatusTotals(url, expectedRows) {
+    const response = await request(url, 200, { headers: adminHeaders });
+    const html = await response.text();
+    for (const [status, count, total] of expectedRows) {
+      assert.ok(html.includes(`<th scope="row">${status}</th><td>${count}</td><td>${total} EGP</td>`), `${status}: expected ${count} orders and ${total} EGP`);
+    }
+  }
+  const expectedRows = [['Pending', 1, '180'], ['Shipped', 1, '215'], ['Delivered', 2, '185.5'], ['Cancelled', 1, '70.45'], ['Returned', 1, '42.55']];
+  await checkStatusTotals(reportUrl, expectedRows);
+  await db.order.update({ where: { orderNumber: `report-${runId}-0` }, data: { orderStatus: 'RETURNED' } });
+  await checkStatusTotals(reportUrl, [['Delivered', 1, '85.25'], ['Returned', 2, '142.8']]);
+  await checkStatusTotals('/admin?from=2099-01-17&to=2099-01-17', expectedRows.map(([status]) => [status, 0, '0']));
+  console.log('Dashboard status totals excluded shipping and respected the Cairo reporting period.');
+
   await request('/api/admin/products/list', 401);
   const listing = await (await request(`/api/admin/products/list?q=${product.slug}`, 200, { headers: adminHeaders })).json();
   assert.equal(listing.products[0]?.id, product.id);

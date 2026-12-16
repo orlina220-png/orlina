@@ -1489,16 +1489,21 @@
 .dashboard-period-indicator { width: 6px; height: 6px; border-radius: 50%; background: #a97890; margin-inline-end: 2px; flex: 0 0 auto; }
 .dashboard-date-error { display: flex; align-items: flex-start; gap: 8px; margin: 0 24px 20px; padding: 12px 14px; border: 1px solid #efcbd6; border-radius: 8px; background: #fff5f7; color: #a23d55; font-size: 12px; line-height: 1.7; }
 .dashboard-date-error > svg { flex: 0 0 auto; margin-top: 2px; }
-.dashboard-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.dashboard-metrics { display: grid; grid-template-columns: minmax(0, 1.35fr) repeat(3, minmax(0, 1fr)); gap: 16px; }
 .dashboard-metric { display: flex; flex-direction: column; min-width: 0; min-height: 218px; padding: 21px; border: 1px solid #e3dbe2; border-radius: 14px; background: #fff; box-shadow: 0 3px 12px #53273503; }
 .dashboard-metric > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .dashboard-metric h2 { min-height: 40px; color: #79566a; font-size: 13px; font-weight: 500; line-height: 1.55; }
 .dashboard-metric-icon { display: grid; place-items: center; flex: 0 0 37px; width: 37px; height: 37px; border-radius: 10px; background: #f5eaf0; color: #986078; }
-.dashboard-metric.is-revenue .dashboard-metric-icon { background: #edf7f0; color: #4f8564; }
+.dashboard-metric.is-order-totals .dashboard-metric-icon { background: #edf7f0; color: #4f8564; }
 .dashboard-metric.is-orders .dashboard-metric-icon { background: #fbf0f4; color: #8e4258; }
 .dashboard-metric.is-pending .dashboard-metric-icon { background: #fff5e7; color: #b18645; }
 .dashboard-metric-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 8px; margin: 17px 0 21px; color: #351520; font-size: clamp(29px, 2.5vw, 35px); font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.035em; line-height: 1.15; overflow-wrap: anywhere; }
-.dashboard-metric-value small { color: #a17d8b; font-size: 13px; font-weight: 500; letter-spacing: .02em; }
+.dashboard-order-totals { width: 100%; margin: 5px 0 12px; color: #79566a; font-size: 13px; line-height: 1.35; }
+.dashboard-order-totals th, .dashboard-order-totals td { padding-block: 5px; vertical-align: top; }
+.dashboard-order-totals th { text-align: start; font-weight: 500; }
+.dashboard-order-totals th:not(:first-child), .dashboard-order-totals td { padding-inline-start: 8px; text-align: end; }
+.dashboard-order-totals thead { border-bottom: 1px solid #f0e7ec; font-size: 12px; }
+.dashboard-order-totals td { color: #351520; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .dashboard-metric > footer { margin-top: auto; padding-top: 13px; border-top: 1px solid #f0e7ec; color: #927580; font-size: 12px; line-height: 1.7; }
 .dashboard-metric > footer > a { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; margin-top: 9px; color: #895269; font-size: 12px; font-weight: 500; }
 .dashboard-metric > footer > a:hover { color: #532735; }
