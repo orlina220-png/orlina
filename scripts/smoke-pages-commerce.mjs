@@ -59,7 +59,7 @@ try {
   assert.match(cookie ?? '', /Secure/i);
   const dashboard = await request('/admin', 200, { headers: { Cookie: cookie.split(';')[0] } });
   assert.match(dashboard.headers.get('cache-control') ?? '', /private.*no-store/i);
-  await dashboard.body.cancel();
+  assert.doesNotMatch(await dashboard.text(), /Payment proofs to review|Average delivered order value/);
   console.log('Admin authentication, browser cookie, and private dashboard passed.');
   const adminHeaders = { Cookie: cookie.split(';')[0] };
 

@@ -1489,7 +1489,7 @@
 .dashboard-period-indicator { width: 6px; height: 6px; border-radius: 50%; background: #a97890; margin-inline-end: 2px; flex: 0 0 auto; }
 .dashboard-date-error { display: flex; align-items: flex-start; gap: 8px; margin: 0 24px 20px; padding: 12px 14px; border: 1px solid #efcbd6; border-radius: 8px; background: #fff5f7; color: #a23d55; font-size: 12px; line-height: 1.7; }
 .dashboard-date-error > svg { flex: 0 0 auto; margin-top: 2px; }
-.dashboard-metrics { display: grid; grid-template-columns: minmax(0, 1.35fr) repeat(3, minmax(0, 1fr)); gap: 16px; }
+.dashboard-metrics { display: grid; grid-template-columns: minmax(0, 1.35fr) repeat(2, minmax(0, 1fr)); gap: 16px; }
 .dashboard-metric { display: flex; flex-direction: column; min-width: 0; min-height: 218px; padding: 21px; border: 1px solid #e3dbe2; border-radius: 14px; background: #fff; box-shadow: 0 3px 12px #53273503; }
 .dashboard-metric > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .dashboard-metric h2 { min-height: 40px; color: #79566a; font-size: 13px; font-weight: 500; line-height: 1.55; }
@@ -1505,15 +1505,14 @@
 .dashboard-order-totals thead { border-bottom: 1px solid #f0e7ec; font-size: 12px; }
 .dashboard-order-totals td { color: #351520; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .dashboard-metric > footer { margin-top: auto; padding-top: 13px; border-top: 1px solid #f0e7ec; color: #927580; font-size: 12px; line-height: 1.7; }
-.dashboard-metric > footer > a { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; margin-top: 9px; color: #895269; font-size: 12px; font-weight: 500; }
-.dashboard-metric > footer > a:hover { color: #532735; }
 .dashboard-metric-breakdown { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 13px; }
 .dashboard-metric-breakdown > span { display: inline-flex; align-items: center; gap: 6px; }
 .dashboard-metric-breakdown i { display: block; width: 5px; height: 5px; border-radius: 50%; background: #91a7bd; }
 .dashboard-metric-breakdown > span:last-child i { background: #8eb59b; }
-@media (max-width: 1279px) {
+@media (max-width: 1023px) {
   .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dashboard-metric { min-height: 205px; }
+  .dashboard-metric.is-order-totals { grid-column: 1 / -1; }
 }
 @media (max-width: 767px) {
   .dashboard-period-heading { flex-wrap: wrap; gap: 12px; padding: 18px 17px 0; }

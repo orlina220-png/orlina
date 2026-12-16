@@ -13,7 +13,6 @@ import {
   Clock,
   CheckCircle2,
   AlertTriangle,
-  Banknote,
   ArrowRight,
   TrendingUp,
   CalendarDays,
@@ -61,13 +60,12 @@ async function AdminOverviewPage({ searchParams }: AdminOverviewPageProps) {
     totalOrders: number; pendingOrders: number; confirmedOrders: number; shippedOrders: number;
     deliveredOrders: number; cancelledOrders: number; returnedOrders: number;
     pendingTotal: number; shippedTotal: number; deliveredTotal: number; cancelledTotal: number; returnedTotal: number;
-    pendingProofs: number;
     recentOrders: Pick<Order, 'id' | 'orderNumber' | 'customerName' | 'governorateNameEn' | 'paymentMethod' | 'orderStatus' | 'finalTotal'>[];
     lowStockVariants: { id: string; stock: number; colorHex: string; colorNameEn: string; productName: string }[];
   };
   // A single statement provides one consistent snapshot. Date filters never constrain current stock.
   const [{ totalOrders, pendingOrders, confirmedOrders, shippedOrders, deliveredOrders, cancelledOrders, returnedOrders,
-    pendingTotal, shippedTotal, deliveredTotal, cancelledTotal, returnedTotal, pendingProofs, recentOrders, lowStockVariants }] = await prisma.$queryRaw<Overview[]>`
+    pendingTotal, shippedTotal, deliveredTotal, cancelledTotal, returnedTotal, recentOrders, lowStockVariants }] = await prisma.$queryRaw<Overview[]>`
     SELECT count(*)::int AS "totalOrders",
       (count(*) FILTER (WHERE "orderStatus" = 'PENDING'))::int AS "pendingOrders",
       (count(*) FILTER (WHERE "orderStatus" = 'CONFIRMED'))::int AS "confirmedOrders",
@@ -80,7 +78,6 @@ async function AdminOverviewPage({ searchParams }: AdminOverviewPageProps) {
       COALESCE(sum(GREATEST(0, "finalTotal" - "shippingFee")) FILTER (WHERE "orderStatus" = 'DELIVERED'), 0) AS "deliveredTotal",
       COALESCE(sum(GREATEST(0, "finalTotal" - "shippingFee")) FILTER (WHERE "orderStatus" = 'CANCELLED'), 0) AS "cancelledTotal",
       COALESCE(sum(GREATEST(0, "finalTotal" - "shippingFee")) FILTER (WHERE "orderStatus" = 'RETURNED'), 0) AS "returnedTotal",
-      (SELECT count(*)::int FROM "Payment" ${dates} AND status = 'PENDING_REVIEW') AS "pendingProofs",
       COALESCE((SELECT json_agg(recent) FROM (
         SELECT id, "orderNumber", "customerName", "governorateNameEn", "paymentMethod", "orderStatus", "finalTotal"
         FROM "Order" ${dates} ORDER BY "createdAt" DESC, id LIMIT 6
@@ -117,7 +114,7 @@ async function AdminOverviewPage({ searchParams }: AdminOverviewPageProps) {
             Dashboard Overview
           </h1>
           <p className="text-xs text-gray-500 mt-1">
-            Real-time sales, order fulfillment, and transfer proof review metrics.
+            Sales, order fulfillment, and stock alerts for your store.
           </p>
         </div>
 
@@ -183,11 +180,6 @@ async function AdminOverviewPage({ searchParams }: AdminOverviewPageProps) {
           <header><h2>Pending orders</h2><span className="dashboard-metric-icon"><Clock size={20} aria-hidden="true" /></span></header>
           <div className="dashboard-metric-value">{pendingOrders}</div>
           <footer><p>Awaiting verification or packing</p></footer>
-        </article>
-        <article className="dashboard-metric is-proofs">
-          <header><h2>Payment proofs to review</h2><span className="dashboard-metric-icon"><Banknote size={20} aria-hidden="true" /></span></header>
-          <div className="dashboard-metric-value">{pendingProofs}</div>
-          <footer><p>InstaPay and wallet transfers waiting for verification</p><Link href="/admin/payments">Review proofs<ArrowRight size={14} aria-hidden="true" /></Link></footer>
         </article>
       </section>
 
